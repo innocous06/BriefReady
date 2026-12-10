@@ -70,7 +70,7 @@
   },
   {
     "id": "R04",
-    "label": "Near-complete SaaS marketing site",
+    "label": "Detailed SaaS marketing site",
     "text": "Project goal: Build a B2B SaaS marketing site for LedgerFlow targeting finance directors at mid-market SaaS teams to book product demos.\nPages: Home, Product, Pricing, Security, and Book a Demo (5 pages).\nCore features: HubSpot demo request form, interactive ROI calculator, and cookie consent banner.\nDesign & branding: Follow our attached Figma brand kit and Stripe-inspired typography (brand assets in Drive).\nTechnical constraints: Build in Webflow, deploy on our existing Cloudflare DNS and custom domain ledgerflow.example.com.\nTimeline & budget: Launch on 2026-12-28 with a fixed budget of $6,500.\nContent & delivery: Our marketing lead will supply all final copy and screenshots by 2026-12-16.\nDone & revisions: Done means all 5 pages live on custom domain, mobile responsive, and Lighthouse >= 90. Includes 2 rounds of revisions, our PM handles final QA sign-off, and we want 30 days of post-launch bug support.",
     "traps": [],
     "expected": {

@@ -77,17 +77,31 @@ export async function analyzeRequest(
       signal: controller.signal,
     });
 
-    const data = (await response.json().catch(() => null)) as {
+    let data: {
       items?: unknown;
       error?: string;
       fallbackRecommended?: boolean;
-    } | null;
+    } | null = null;
+    let jsonParseFailed = false;
+    try {
+      data = (await response.json()) as {
+        items?: unknown;
+        error?: string;
+        fallbackRecommended?: boolean;
+      } | null;
+    } catch {
+      // Non-JSON error pages (e.g. proxy 502 HTML) or truncated JSON fall through to fallback
+      jsonParseFailed = true;
+    }
 
     if (!response.ok || !data || data.fallbackRecommended) {
       return {
         analysis: runRuleOnlyFallback(originalText),
         fallbackReason:
-          data?.error ?? `API returned HTTP ${response.status}`,
+          data?.error ??
+          (response.ok && jsonParseFailed
+            ? "Malformed JSON response from /api/analyze"
+            : `API returned HTTP ${response.status}`),
       };
     }
 

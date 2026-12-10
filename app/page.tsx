@@ -53,6 +53,7 @@ function getThemeSnapshot(): boolean {
     if (saved === "light") return false;
     return window.matchMedia?.("(prefers-color-scheme: dark)").matches ?? false;
   } catch {
+    // localStorage or matchMedia can throw in restricted browser contexts; default to light theme
     return false;
   }
 }

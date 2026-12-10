@@ -30,7 +30,7 @@ export const SAMPLE_REQUESTS: readonly SampleRequest[] = [
   },
   {
     id: "R04",
-    label: "R04 (Near-Complete)",
+    label: "R04 (Detailed)",
     description:
       "Well-specified request where most fields verify cleanly as Confirmed",
     text: [

@@ -53,8 +53,12 @@ export function scanMaskedText(maskedText: string): ScanHint[] {
     }
     let normalized: string | undefined;
     try {
-      normalized = res.start.date().toISOString().slice(0, 10);
+      const parsedDate = res.start.date();
+      if (!Number.isNaN(parsedDate.getTime())) {
+        normalized = parsedDate.toISOString().slice(0, 10);
+      }
     } catch {
+      // Ignore out-of-range chrono-node dates whose toISOString() throws RangeError
       normalized = undefined;
     }
     hints.push({
