@@ -1,0 +1,249 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { resetRateLimiter } from "@/lib/ai/rateLimit";
+import { analyzeRequest } from "@/lib/engine/analyzeClient";
+
+const mockCreate = vi.fn();
+
+vi.mock("@google/genai", () => {
+  return {
+    GoogleGenAI: class MockGoogleGenAI {
+      interactions = {
+        create: mockCreate,
+      };
+    },
+  };
+});
+
+import { POST } from "@/app/api/analyze/route";
+
+function makeRequest(body: unknown, ip = "203.0.113.10"): Request {
+  return new Request("http://localhost/api/analyze", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "cf-connecting-ip": ip,
+    },
+    body: JSON.stringify(body),
+  });
+}
+
+describe("POST /api/analyze", () => {
+  beforeEach(() => {
+    resetRateLimiter();
+    mockCreate.mockReset();
+    process.env.GEMINI_API_KEY = "test-key";
+    delete process.env.GEMINI_MODEL;
+  });
+
+  it("returns validated items for a valid masked payload", async () => {
+    mockCreate.mockResolvedValueOnce({
+      output_text: JSON.stringify({
+        items: [
+          {
+            fieldId: "pages_sections",
+            value: "5 pages",
+            polarity: "include",
+            proposedStatus: "confirmed",
+            evidenceSpan: "5 pages",
+          },
+        ],
+      }),
+    });
+
+    const res = await POST(
+      makeRequest({
+        maskedText: "We want 5 pages.",
+        scanHints: [
+          {
+            type: "number",
+            text: "5 pages",
+            start: 8,
+            end: 15,
+            fieldId: "pages_sections",
+          },
+        ],
+      })
+    );
+
+    expect(res.status).toBe(200);
+    const json = (await res.json()) as { items: Array<{ fieldId: string }> };
+    expect(json.items).toHaveLength(1);
+    expect(json.items[0].fieldId).toBe("pages_sections");
+
+    const callArgs = mockCreate.mock.calls[0][0];
+    expect(callArgs.store).toBe(false);
+    expect(callArgs.model).toBe("gemini-3.5-flash-lite");
+    expect(callArgs.generation_config.thinking_level).toBe("minimal");
+  });
+
+  it("uses thinking_level 'low' for non-flash-lite models", async () => {
+    process.env.GEMINI_MODEL = "gemini-3.8-flash";
+    mockCreate.mockResolvedValueOnce({
+      output_text: JSON.stringify({ items: [] }),
+    });
+
+    const res = await POST(makeRequest({ maskedText: "We want 5 pages." }));
+    expect(res.status).toBe(200);
+    const callArgs = mockCreate.mock.calls[0][0];
+    expect(callArgs.model).toBe("gemini-3.8-flash");
+    expect(callArgs.generation_config.thinking_level).toBe("low");
+  });
+
+  it("returns HTTP 400 when input exceeds 5,500 characters", async () => {
+    const res = await POST(
+      makeRequest({
+        maskedText: "a".repeat(5501),
+      })
+    );
+
+    expect(res.status).toBe(400);
+    expect(mockCreate).not.toHaveBeenCalled();
+  });
+
+  it("preserves leading whitespace in maskedText so scanHints offsets stay aligned and accepts token-expanded payloads up to 5,500 chars", async () => {
+    mockCreate.mockResolvedValueOnce({
+      output_text: JSON.stringify({ items: [] }),
+    });
+
+    const expanded = "   " + "a".repeat(5010);
+    const res = await POST(makeRequest({ maskedText: expanded }));
+
+    expect(res.status).toBe(200);
+    const callArgs = mockCreate.mock.calls[0][0];
+    expect(callArgs.input).toContain(expanded);
+  });
+
+  it("retries once when attempt 1 returns malformed JSON and succeeds on attempt 2", async () => {
+    mockCreate
+      .mockResolvedValueOnce({
+        output_text: "{not-valid-json",
+      })
+      .mockResolvedValueOnce({
+        output_text: JSON.stringify({
+          items: [
+            {
+              fieldId: "deadline",
+              value: "10 May",
+              polarity: "include",
+              proposedStatus: "confirmed",
+              evidenceSpan: "10 May",
+            },
+          ],
+        }),
+      });
+
+    const res = await POST(
+      makeRequest({ maskedText: "Launch by 10 May." })
+    );
+
+    expect(res.status).toBe(200);
+    expect(mockCreate).toHaveBeenCalledTimes(2);
+    const json = (await res.json()) as { items: Array<{ fieldId: string }> };
+    expect(json.items[0].fieldId).toBe("deadline");
+  });
+
+  it("returns HTTP 503 with fallbackRecommended: true on LLM outage", async () => {
+    mockCreate.mockRejectedValue(new Error("Upstream 503 unavailable"));
+
+    const res = await POST(
+      makeRequest({ maskedText: "Build a site with 5 pages." })
+    );
+
+    expect(res.status).toBe(503);
+    expect(mockCreate).toHaveBeenCalledTimes(2);
+    const json = (await res.json()) as {
+      error: string;
+      fallbackRecommended: boolean;
+    };
+    expect(json.fallbackRecommended).toBe(true);
+  });
+
+  it("recovers cleanly when a single transient 503 succeeds on retry", async () => {
+    mockCreate
+      .mockRejectedValueOnce(new Error("Upstream 503 service_unavailable"))
+      .mockResolvedValueOnce({
+        output_text: JSON.stringify({
+          items: [
+            {
+              fieldId: "budget",
+              value: "$3,500",
+              polarity: "include",
+              proposedStatus: "confirmed",
+              evidenceSpan: "$3,500",
+            },
+          ],
+        }),
+      });
+
+    const res = await POST(
+      makeRequest({ maskedText: "Budget is $3,500." })
+    );
+
+    expect(res.status).toBe(200);
+    expect(mockCreate).toHaveBeenCalledTimes(2);
+  });
+
+  it("returns HTTP 429 with fallbackRecommended: true when rate limit is exceeded", async () => {
+    mockCreate.mockResolvedValue({
+      output_text: JSON.stringify({ items: [] }),
+    });
+
+    const ip = "198.51.100.42";
+    for (let i = 0; i < 20; i += 1) {
+      const ok = await POST(makeRequest({ maskedText: "Hello" }, ip));
+      expect(ok.status).toBe(200);
+    }
+
+    const blocked = await POST(makeRequest({ maskedText: "Hello" }, ip));
+    expect(blocked.status).toBe(429);
+    const json = (await blocked.json()) as {
+      error: string;
+      fallbackRecommended: boolean;
+    };
+    expect(json.error).toBe("rate_limited");
+    expect(json.fallbackRecommended).toBe(true);
+  });
+
+  it("forwards optional maskedPriorContext into PRIOR_CONTEXT_READ_ONLY and rejects >2200 chars with HTTP 400", async () => {
+    mockCreate.mockResolvedValueOnce({
+      output_text: JSON.stringify({ items: [] }),
+    });
+
+    const ok = await POST(
+      makeRequest({
+        maskedText: "Launch by May 10.",
+        maskedPriorContext: "Client contact [EMAIL_1] prefers staging first.",
+      })
+    );
+    expect(ok.status).toBe(200);
+    const callArgs = mockCreate.mock.calls[0][0];
+    expect(callArgs.input).toContain("PRIOR_CONTEXT_READ_ONLY");
+    expect(callArgs.input).toContain("[EMAIL_1]");
+
+    const tooLong = await POST(
+      makeRequest({
+        maskedText: "Launch by May 10.",
+        maskedPriorContext: "x".repeat(2201),
+      })
+    );
+    expect(tooLong.status).toBe(400);
+  });
+
+  it("analyzeRequest masks PII in priorContext locally before sending to /api/analyze", async () => {
+    let sentBody: Record<string, unknown> = {};
+    const fakeFetch = vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
+      sentBody = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+      return new Response(JSON.stringify({ items: [] }), { status: 200 });
+    });
+
+    await analyzeRequest("We need 5 pages.", {
+      priorContext: "Call alex@client.io at +1 (415) 555-0194.",
+      fetchFn: fakeFetch as typeof fetch,
+    });
+
+    expect(sentBody.maskedPriorContext).toBe(
+      "Call [EMAIL_1] at [PHONE_1]."
+    );
+    expect(String(sentBody.maskedPriorContext)).not.toContain("alex@client.io");
+  });
+});
