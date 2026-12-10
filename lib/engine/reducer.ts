@@ -1,0 +1,565 @@
+import {
+  FIELD_IDS,
+  type BriefAnalysis,
+  type ClientQuestion,
+  type FieldAudit,
+  type FieldId,
+  type VerifiedItem,
+} from "@/lib/types/brief";
+import { FIELD_META_BY_ID } from "@/lib/rules/schema";
+import { deriveFieldStatus } from "@/lib/engine/guards";
+import type { QuestionScope } from "@/lib/engine/exportFormat";
+import {
+  buildPrioritizedQuestions,
+  calculateReadiness,
+} from "@/lib/engine/readiness";
+
+export type WorkspaceTab = "brief" | "deliverables" | "questions";
+export type { QuestionScope };
+
+export interface WorkspaceState {
+  analysis: BriefAnalysis | null;
+  fallbackReason?: string;
+  priorFieldSnapshots: Partial<Record<FieldId, FieldAudit>>;
+  checklistChecked: Record<string, boolean>;
+  activeTab: WorkspaceTab;
+  activeItemId: string | null;
+  focusedQuestionId: string | null;
+  questionScope: QuestionScope;
+}
+
+export const initialWorkspaceState: WorkspaceState = {
+  analysis: null,
+  fallbackReason: undefined,
+  priorFieldSnapshots: {},
+  checklistChecked: {},
+  activeTab: "brief",
+  activeItemId: null,
+  focusedQuestionId: null,
+  questionScope: "full_intake",
+};
+
+export type WorkspaceAction =
+  | { type: "SET_ANALYSIS"; analysis: BriefAnalysis; fallbackReason?: string }
+  | { type: "CLEAR_ANALYSIS" }
+  | { type: "ACCEPT_AS_DELIVERABLE"; fieldId: FieldId; itemId: string }
+  | { type: "CONFIRM_OUT_OF_SCOPE"; fieldId: FieldId; itemId: string }
+  | { type: "DOWNGRADE_TO_UNCLEAR"; fieldId: FieldId; itemId: string }
+  | { type: "DISMISS_ITEM"; fieldId: FieldId; itemId: string }
+  | { type: "EDIT_ITEM_VALUE"; fieldId: FieldId; itemId: string; value: string }
+  | { type: "MARK_FIELD_NA"; fieldId: FieldId }
+  | { type: "SET_MANUAL_FIELD_VALUE"; fieldId: FieldId; value: string }
+  | { type: "TOGGLE_QUESTION"; id: string }
+  | { type: "EDIT_QUESTION"; id: string; text: string }
+  | { type: "REORDER_QUESTION"; id: string; direction: "up" | "down" }
+  | { type: "ADD_CUSTOM_QUESTION"; text: string; fieldId?: FieldId }
+  | { type: "FOCUS_QUESTION_FOR_ITEM"; fieldId: FieldId; itemId: string }
+  | { type: "SET_ACTIVE_TAB"; tab: WorkspaceTab }
+  | { type: "SET_ACTIVE_ITEM"; itemId: string | null }
+  | { type: "TOGGLE_CHECKLIST_ITEM"; itemId: string }
+  | { type: "SET_QUESTION_SCOPE"; scope: QuestionScope };
+
+function syncQuestions(
+  fields: Record<FieldId, FieldAudit>,
+  existingQuestions: readonly ClientQuestion[]
+): ClientQuestion[] {
+  const freshAuto = buildPrioritizedQuestions(fields);
+  const freshById = new Map(freshAuto.map((q) => [q.id, q]));
+
+  const preserved: ClientQuestion[] = [];
+  const seenIds = new Set<string>();
+
+  for (const prev of existingQuestions) {
+    if (prev.id.startsWith("q_custom_")) {
+      preserved.push(prev);
+      seenIds.add(prev.id);
+      continue;
+    }
+
+    const updated = freshById.get(prev.id);
+    if (!updated) {
+      continue;
+    }
+
+    preserved.push({
+      ...updated,
+      text: prev.text,
+      selected: prev.selected,
+    });
+    seenIds.add(prev.id);
+  }
+
+  for (const fresh of freshAuto) {
+    if (!seenIds.has(fresh.id)) {
+      preserved.push(fresh);
+    }
+  }
+
+  return preserved;
+}
+
+function recomputeAfterFieldChange(
+  state: WorkspaceState,
+  nextFields: Record<FieldId, FieldAudit>,
+  extra?: Partial<WorkspaceState>
+): WorkspaceState {
+  if (!state.analysis) return state;
+  const { readinessScore, weightedEarned, weightedTotal } =
+    calculateReadiness(nextFields);
+  const nextQuestions = syncQuestions(nextFields, state.analysis.questions);
+
+  return {
+    ...state,
+    ...extra,
+    analysis: {
+      ...state.analysis,
+      fields: nextFields,
+      readinessScore,
+      weightedEarned,
+      weightedTotal,
+      questions: nextQuestions,
+    },
+  };
+}
+
+function updateItemInField(
+  fields: Record<FieldId, FieldAudit>,
+  fieldId: FieldId,
+  itemId: string,
+  updater: (item: VerifiedItem) => VerifiedItem
+): Record<FieldId, FieldAudit> {
+  const current = fields[fieldId];
+  const nextItems = current.items.map((item) =>
+    item.id === itemId ? updater(item) : item
+  );
+  return {
+    ...fields,
+    [fieldId]: {
+      fieldId,
+      status: deriveFieldStatus(nextItems),
+      items: nextItems,
+    },
+  };
+}
+
+export function briefReducer(
+  state: WorkspaceState,
+  action: WorkspaceAction
+): WorkspaceState {
+  switch (action.type) {
+    case "SET_ANALYSIS":
+      return {
+        analysis: action.analysis,
+        fallbackReason: action.fallbackReason,
+        priorFieldSnapshots: {},
+        checklistChecked: {},
+        activeTab: "brief",
+        activeItemId: null,
+        focusedQuestionId: null,
+        questionScope: "full_intake",
+      };
+
+    case "CLEAR_ANALYSIS":
+      return initialWorkspaceState;
+
+    case "SET_ACTIVE_TAB":
+      return { ...state, activeTab: action.tab };
+
+    case "SET_ACTIVE_ITEM":
+      return { ...state, activeItemId: action.itemId };
+
+    case "SET_QUESTION_SCOPE": {
+      if (!state.analysis || action.scope === "full_intake") {
+        return { ...state, questionScope: action.scope };
+      }
+      let msgSelected = 0;
+      const updatedQuestions = state.analysis.questions.map((q) => {
+        if (q.status === "missing" && !q.id.startsWith("q_custom_")) {
+          return q;
+        }
+        if (msgSelected < 7) {
+          msgSelected += 1;
+          return { ...q, selected: true };
+        }
+        return q;
+      });
+      return {
+        ...state,
+        questionScope: action.scope,
+        analysis: {
+          ...state.analysis,
+          questions: updatedQuestions,
+        },
+      };
+    }
+
+    case "TOGGLE_CHECKLIST_ITEM":
+      return {
+        ...state,
+        checklistChecked: {
+          ...state.checklistChecked,
+          [action.itemId]: !state.checklistChecked[action.itemId],
+        },
+      };
+
+    case "ACCEPT_AS_DELIVERABLE": {
+      if (!state.analysis) return state;
+      const currentField = state.analysis.fields[action.fieldId];
+      const meta = FIELD_META_BY_ID[action.fieldId];
+      const resolveContradiction =
+        meta.cardinality === "single" &&
+        currentField.items.some((i) => i.status === "contradiction");
+
+      const nextItems = currentField.items.map((item) => {
+        if (item.id === action.itemId) {
+          return {
+            ...item,
+            status: "confirmed" as const,
+            polarity: "include" as const,
+            isOutOfScope: false,
+            flags: [],
+          };
+        }
+        if (resolveContradiction && item.status === "contradiction") {
+          return {
+            ...item,
+            status: "na" as const,
+            flags: item.flags.filter((f) => f !== "conflicting_values"),
+          };
+        }
+        return item;
+      });
+
+      const nextFields = {
+        ...state.analysis.fields,
+        [action.fieldId]: {
+          fieldId: action.fieldId,
+          status: deriveFieldStatus(nextItems),
+          items: nextItems,
+        },
+      };
+      return recomputeAfterFieldChange(state, nextFields);
+    }
+
+    case "DISMISS_ITEM": {
+      if (!state.analysis) return state;
+      const currentField = state.analysis.fields[action.fieldId];
+      const meta = FIELD_META_BY_ID[action.fieldId];
+      let nextItems = currentField.items.filter(
+        (item) => item.id !== action.itemId
+      );
+
+      if (meta.cardinality === "single") {
+        const remainingContradictions = nextItems.filter(
+          (i) => i.status === "contradiction"
+        );
+        if (remainingContradictions.length === 1) {
+          nextItems = nextItems.map((item) => {
+            if (item.status !== "contradiction") return item;
+            const cleanedFlags = item.flags.filter(
+              (f) => f !== "conflicting_values"
+            );
+            const restoredStatus =
+              cleanedFlags.length > 0 || item.polarity === "exclude"
+                ? ("unclear" as const)
+                : ("confirmed" as const);
+            return {
+              ...item,
+              status: restoredStatus,
+              flags: cleanedFlags,
+            };
+          });
+        }
+      }
+
+      const nextFields = {
+        ...state.analysis.fields,
+        [action.fieldId]: {
+          fieldId: action.fieldId,
+          status: deriveFieldStatus(nextItems),
+          items: nextItems,
+        },
+      };
+      return recomputeAfterFieldChange(state, nextFields);
+    }
+
+    case "CONFIRM_OUT_OF_SCOPE": {
+      if (!state.analysis) return state;
+      const nextFields = updateItemInField(
+        state.analysis.fields,
+        action.fieldId,
+        action.itemId,
+        (item) => ({
+          ...item,
+          status: "confirmed",
+          polarity: "exclude",
+          isOutOfScope: true,
+          flags: [],
+        })
+      );
+      return recomputeAfterFieldChange(state, nextFields);
+    }
+
+    case "DOWNGRADE_TO_UNCLEAR": {
+      if (!state.analysis) return state;
+      const fallbackQ = FIELD_META_BY_ID[action.fieldId].defaultQuestion;
+      const nextFields = updateItemInField(
+        state.analysis.fields,
+        action.fieldId,
+        action.itemId,
+        (item) => ({
+          ...item,
+          status: "unclear",
+          question: item.question || fallbackQ,
+        })
+      );
+      return recomputeAfterFieldChange(state, nextFields);
+    }
+
+    case "EDIT_ITEM_VALUE": {
+      if (!state.analysis) return state;
+      const nextValue = action.value;
+      const nextFields = updateItemInField(
+        state.analysis.fields,
+        action.fieldId,
+        action.itemId,
+        (item) => ({
+          ...item,
+          value: nextValue,
+        })
+      );
+      return recomputeAfterFieldChange(state, nextFields);
+    }
+
+    case "MARK_FIELD_NA": {
+      if (!state.analysis) return state;
+      const current = state.analysis.fields[action.fieldId];
+
+      if (current.status === "na") {
+        const snapshot = state.priorFieldSnapshots[action.fieldId];
+        const restored: FieldAudit = snapshot
+          ? {
+              ...snapshot,
+              status: deriveFieldStatus(snapshot.items),
+            }
+          : {
+              fieldId: action.fieldId,
+              status: "missing",
+              items: [],
+            };
+        const nextSnapshots = { ...state.priorFieldSnapshots };
+        delete nextSnapshots[action.fieldId];
+        const nextFields = {
+          ...state.analysis.fields,
+          [action.fieldId]: restored,
+        };
+        return recomputeAfterFieldChange(state, nextFields, {
+          priorFieldSnapshots: nextSnapshots,
+        });
+      }
+
+      const snapshotCopy: FieldAudit = {
+        fieldId: current.fieldId,
+        status: current.status,
+        items: current.items.map((item) => ({
+          ...item,
+          flags: [...item.flags],
+        })),
+      };
+      const naItems = current.items.map((item) => ({
+        ...item,
+        status: "na" as const,
+      }));
+      const nextFields = {
+        ...state.analysis.fields,
+        [action.fieldId]: {
+          fieldId: action.fieldId,
+          status: "na" as const,
+          items: naItems,
+        },
+      };
+      return recomputeAfterFieldChange(state, nextFields, {
+        priorFieldSnapshots: {
+          ...state.priorFieldSnapshots,
+          [action.fieldId]: snapshotCopy,
+        },
+      });
+    }
+
+    case "SET_MANUAL_FIELD_VALUE": {
+      if (!state.analysis) return state;
+      const trimmed = action.value.trim();
+      if (!trimmed) return state;
+      const current = state.analysis.fields[action.fieldId];
+      const existingManual = current.items.find((i) =>
+        i.flags.includes("manual_user_entry")
+      );
+      const manualItem: VerifiedItem = existingManual
+        ? {
+            ...existingManual,
+            value: trimmed,
+            status: "confirmed",
+            polarity: "include",
+            isOutOfScope: false,
+          }
+        : {
+            id: `manual_${action.fieldId}_${current.items.length + 1}`,
+            fieldId: action.fieldId,
+            value: trimmed,
+            polarity: "include",
+            status: "confirmed",
+            evidenceSpan: "",
+            maskedStart: 0,
+            maskedEnd: 0,
+            origStart: 0,
+            origEnd: 0,
+            contextClause: "",
+            flags: ["manual_user_entry"],
+            isOutOfScope: false,
+          };
+
+      const nextItems = existingManual
+        ? current.items.map((i) => (i.id === existingManual.id ? manualItem : i))
+        : [...current.items, manualItem];
+
+      const nextFields = {
+        ...state.analysis.fields,
+        [action.fieldId]: {
+          fieldId: action.fieldId,
+          status: deriveFieldStatus(nextItems),
+          items: nextItems,
+        },
+      };
+      return recomputeAfterFieldChange(state, nextFields);
+    }
+
+    case "TOGGLE_QUESTION": {
+      if (!state.analysis) return state;
+      return {
+        ...state,
+        analysis: {
+          ...state.analysis,
+          questions: state.analysis.questions.map((q) =>
+            q.id === action.id ? { ...q, selected: !q.selected } : q
+          ),
+        },
+      };
+    }
+
+    case "EDIT_QUESTION": {
+      if (!state.analysis) return state;
+      return {
+        ...state,
+        analysis: {
+          ...state.analysis,
+          questions: state.analysis.questions.map((q) =>
+            q.id === action.id ? { ...q, text: action.text } : q
+          ),
+        },
+      };
+    }
+
+    case "REORDER_QUESTION": {
+      if (!state.analysis) return state;
+      const questions = [...state.analysis.questions];
+      const index = questions.findIndex((q) => q.id === action.id);
+      if (index === -1) return state;
+      const targetIndex = action.direction === "up" ? index - 1 : index + 1;
+      if (targetIndex < 0 || targetIndex >= questions.length) return state;
+
+      const [moved] = questions.splice(index, 1);
+      questions.splice(targetIndex, 0, moved);
+
+      return {
+        ...state,
+        analysis: {
+          ...state.analysis,
+          questions,
+        },
+      };
+    }
+
+    case "ADD_CUSTOM_QUESTION": {
+      if (!state.analysis) return state;
+      const trimmed = action.text.trim();
+      if (!trimmed) return state;
+      const fieldId = action.fieldId ?? FIELD_IDS[0];
+      const customId = `q_custom_${state.analysis.questions.length + 1}_${Date.now()}`;
+      const customQuestion: ClientQuestion = {
+        id: customId,
+        fieldId,
+        priority: FIELD_META_BY_ID[fieldId].priority,
+        status: "unclear",
+        text: trimmed,
+        selected: true,
+      };
+      return {
+        ...state,
+        focusedQuestionId: customId,
+        analysis: {
+          ...state.analysis,
+          questions: [...state.analysis.questions, customQuestion],
+        },
+      };
+    }
+
+    case "FOCUS_QUESTION_FOR_ITEM": {
+      if (!state.analysis) return state;
+      const qId = `q_${action.fieldId}`;
+      const meta = FIELD_META_BY_ID[action.fieldId];
+      const currentField = state.analysis.fields[action.fieldId];
+      const targetItem = currentField.items.find((i) => i.id === action.itemId);
+
+      const nextFields =
+        targetItem && targetItem.status === "confirmed"
+          ? updateItemInField(
+              state.analysis.fields,
+              action.fieldId,
+              action.itemId,
+              (item) => ({
+                ...item,
+                status: "unclear",
+                question: item.question || meta.defaultQuestion,
+              })
+            )
+          : state.analysis.fields;
+
+      const recomputed = recomputeAfterFieldChange(state, nextFields, {
+        activeTab: "questions",
+        focusedQuestionId: qId,
+      });
+
+      if (!recomputed.analysis) return recomputed;
+
+      const hasQuestion = recomputed.analysis.questions.some(
+        (q) => q.id === qId
+      );
+      const nextQuestions = hasQuestion
+        ? recomputed.analysis.questions.map((q) =>
+            q.id === qId ? { ...q, selected: true } : q
+          )
+        : [
+            ...recomputed.analysis.questions,
+            {
+              id: qId,
+              fieldId: action.fieldId,
+              priority: meta.priority,
+              status: "unclear" as const,
+              text: targetItem?.question || meta.defaultQuestion,
+              selected: true,
+            },
+          ];
+
+      return {
+        ...recomputed,
+        analysis: {
+          ...recomputed.analysis,
+          questions: nextQuestions,
+        },
+      };
+    }
+
+    default:
+      return state;
+  }
+}
