@@ -224,7 +224,7 @@ export function RequestInput({
                   ? "Vague (R11)"
                   : sample.id === "R09"
                   ? "Realistic + Traps (R09)"
-                  : "Near-Complete (R04)"}
+                  : "Detailed (R04)"}
               </Button>
             ))}
           </div>
