@@ -26,6 +26,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 
 const DRAFT_STORAGE_KEY = "briefready_draft_v1";
+const SESSION_KEY_STORAGE_KEY = "briefready_session_api_key";
 const THEME_STORAGE_KEY = "briefready_theme";
 const THEME_EVENT = "briefready-theme-change";
 
@@ -74,6 +75,8 @@ function formatFallbackReason(reason?: string): string {
       return "AI request timed out";
     case "invalid_ai_output":
       return "AI response failed schema validation";
+    case "invalid_api_key":
+      return "Gemini API key was rejected (check or reset key)";
     default:
       return reason;
   }
@@ -88,6 +91,7 @@ export default function HomePage() {
   const [priorContext, setPriorContext] = React.useState("");
   const [isInputExpanded, setIsInputExpanded] = React.useState(true);
   const [forceFallback, setForceFallback] = React.useState(false);
+  const [customApiKey, setCustomApiKey] = React.useState("");
   const [isLoading, setIsLoading] = React.useState(false);
   const [errorMessage, setErrorMessage] = React.useState<string | null>(null);
   const [hydrated, setHydrated] = React.useState(false);
@@ -103,6 +107,14 @@ export default function HomePage() {
 
   React.useEffect(() => {
     const timer = window.setTimeout(() => {
+      try {
+        const savedSessionKey = sessionStorage.getItem(SESSION_KEY_STORAGE_KEY);
+        if (savedSessionKey) {
+          setCustomApiKey(savedSessionKey);
+        }
+      } catch {
+        // Ignore restricted sessionStorage errors
+      }
       try {
         const rawDraft = localStorage.getItem(DRAFT_STORAGE_KEY);
         if (rawDraft) {
@@ -170,6 +182,29 @@ export default function HomePage() {
     }
   };
 
+  const handleSaveCustomApiKey = (nextKey: string) => {
+    const trimmed = nextKey.trim();
+    setCustomApiKey(trimmed);
+    try {
+      if (trimmed) {
+        sessionStorage.setItem(SESSION_KEY_STORAGE_KEY, trimmed);
+      } else {
+        sessionStorage.removeItem(SESSION_KEY_STORAGE_KEY);
+      }
+    } catch {
+      // Ignore restricted sessionStorage errors
+    }
+  };
+
+  const handleClearCustomApiKey = () => {
+    setCustomApiKey("");
+    try {
+      sessionStorage.removeItem(SESSION_KEY_STORAGE_KEY);
+    } catch {
+      // Ignore restricted sessionStorage errors
+    }
+  };
+
   const runAnalysis = React.useCallback(
     async (
       textToAnalyze: string,
@@ -182,6 +217,7 @@ export default function HomePage() {
         const result = await analyzeRequest(textToAnalyze, {
           forceFallback: fallbackOverride ?? forceFallback,
           priorContext: priorOverride ?? priorContext,
+          customApiKey: customApiKey || undefined,
         });
         dispatch({
           type: "SET_ANALYSIS",
@@ -197,7 +233,7 @@ export default function HomePage() {
         setIsLoading(false);
       }
     },
-    [forceFallback, priorContext]
+    [customApiKey, forceFallback, priorContext]
   );
 
   const handleToggleFallback = (checked: boolean) => {
@@ -247,6 +283,9 @@ export default function HomePage() {
         fallbackReason={state.fallbackReason}
         forceFallback={forceFallback}
         onToggleFallback={handleToggleFallback}
+        customApiKey={customApiKey}
+        onSaveCustomApiKey={handleSaveCustomApiKey}
+        onClearCustomApiKey={handleClearCustomApiKey}
         isDark={isDark}
         onToggleTheme={handleToggleTheme}
       />

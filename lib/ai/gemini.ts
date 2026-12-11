@@ -7,13 +7,21 @@ import {
 } from "@/lib/types/brief";
 
 export class GeminiAnalysisError extends Error {
-  readonly code: "ai_unavailable" | "rate_limited" | "invalid_ai_output";
-  readonly statusCode: 503 | 429 | 502;
+  readonly code:
+    | "ai_unavailable"
+    | "rate_limited"
+    | "invalid_ai_output"
+    | "invalid_api_key";
+  readonly statusCode: 503 | 429 | 502 | 401;
 
   constructor(
     message: string,
-    code: "ai_unavailable" | "rate_limited" | "invalid_ai_output",
-    statusCode: 503 | 429 | 502
+    code:
+      | "ai_unavailable"
+      | "rate_limited"
+      | "invalid_ai_output"
+      | "invalid_api_key",
+    statusCode: 503 | 429 | 502 | 401
   ) {
     super(message);
     this.name = "GeminiAnalysisError";
@@ -140,6 +148,15 @@ function isRateLimitError(err: unknown): boolean {
   return /429|rate limit|resource_exhausted|quota/i.test(msg);
 }
 
+function isInvalidApiKeyError(err: unknown): boolean {
+  const status = getErrorStatus(err);
+  if (status === 401 || status === 403) return true;
+  const msg = err instanceof Error ? err.message : "";
+  return /api[_\s-]?key[_\s-]?(invalid|not[_\s-]?valid|expired)|permission_denied|unauthenticated/i.test(
+    msg
+  );
+}
+
 function isTransientServerError(err: unknown): boolean {
   const status = getErrorStatus(err);
   if (status === 500 || status === 502 || status === 503 || status === 504) {
@@ -254,6 +271,13 @@ export async function extractBriefWithGemini(
           `Upstream AI rate limit reached (${sanitizeApiError(err)})`,
           "rate_limited",
           429
+        );
+      }
+      if (isInvalidApiKeyError(err)) {
+        throw new GeminiAnalysisError(
+          "Gemini API key was rejected",
+          "invalid_api_key",
+          401
         );
       }
       throw new GeminiAnalysisError(

@@ -3,10 +3,14 @@ import { resetRateLimiter } from "@/lib/ai/rateLimit";
 import { analyzeRequest } from "@/lib/engine/analyzeClient";
 
 const mockCreate = vi.fn();
+const mockConstruct = vi.fn();
 
 vi.mock("@google/genai", () => {
   return {
     GoogleGenAI: class MockGoogleGenAI {
+      constructor(opts?: { apiKey?: string }) {
+        mockConstruct(opts);
+      }
       interactions = {
         create: mockCreate,
       };
@@ -31,6 +35,7 @@ describe("POST /api/analyze", () => {
   beforeEach(() => {
     resetRateLimiter();
     mockCreate.mockReset();
+    mockConstruct.mockReset();
     process.env.GEMINI_API_KEY = "test-key";
     delete process.env.GEMINI_MODEL;
   });
@@ -245,5 +250,76 @@ describe("POST /api/analyze", () => {
       "Call [EMAIL_1] at [PHONE_1]."
     );
     expect(String(sentBody.maskedPriorContext)).not.toContain("alex@client.io");
+  });
+
+  it("uses x-gemini-api-key header override when provided and rejects invalid header format", async () => {
+    delete process.env.GEMINI_API_KEY;
+    mockCreate.mockResolvedValueOnce({
+      output_text: JSON.stringify({ items: [] }),
+    });
+
+    const ok = await POST(
+      new Request("http://localhost/api/analyze", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "cf-connecting-ip": "203.0.113.55",
+          "x-gemini-api-key": "AIzaTesterCustomKey12345",
+        },
+        body: JSON.stringify({ maskedText: "Launch by May 10." }),
+      })
+    );
+    expect(ok.status).toBe(200);
+    expect(mockConstruct).toHaveBeenCalledWith({
+      apiKey: "AIzaTesterCustomKey12345",
+    });
+
+    const bad = await POST(
+      new Request("http://localhost/api/analyze", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "cf-connecting-ip": "203.0.113.55",
+          "x-gemini-api-key": "bad key",
+        },
+        body: JSON.stringify({ maskedText: "Launch by May 10." }),
+      })
+    );
+    expect(bad.status).toBe(400);
+  });
+
+  it("returns HTTP 401 with error 'invalid_api_key' and fallbackRecommended: true when Gemini rejects the key", async () => {
+    const err = Object.assign(new Error("API key not valid. Please pass a valid API key."), {
+      status: 400,
+    });
+    mockCreate.mockRejectedValueOnce(err);
+
+    const res = await POST(makeRequest({ maskedText: "We need 5 pages." }));
+    expect(res.status).toBe(401);
+    const json = (await res.json()) as {
+      error: string;
+      fallbackRecommended: boolean;
+    };
+    expect(json.error).toBe("invalid_api_key");
+    expect(json.fallbackRecommended).toBe(true);
+  });
+
+  it("analyzeRequest forwards x-gemini-api-key header only when customApiKey is provided", async () => {
+    let seenHeaders: Record<string, string> = {};
+    const fakeFetch = vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
+      seenHeaders = (init?.headers ?? {}) as Record<string, string>;
+      return new Response(JSON.stringify({ items: [] }), { status: 200 });
+    });
+
+    await analyzeRequest("We need 5 pages.", {
+      customApiKey: "  AIzaTesterOverride12345  ",
+      fetchFn: fakeFetch as typeof fetch,
+    });
+    expect(seenHeaders["x-gemini-api-key"]).toBe("AIzaTesterOverride12345");
+
+    await analyzeRequest("We need 5 pages.", {
+      fetchFn: fakeFetch as typeof fetch,
+    });
+    expect(seenHeaders["x-gemini-api-key"]).toBeUndefined();
   });
 });

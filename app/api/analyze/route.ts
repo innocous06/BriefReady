@@ -7,6 +7,8 @@ import {
 } from "@/lib/ai/gemini";
 import { checkRateLimit, getClientIp } from "@/lib/ai/rateLimit";
 
+const CUSTOM_KEY_PATTERN = /^\S{10,256}$/;
+
 const AnalyzeRequestSchema = z.object({
   maskedText: z
     .string()
@@ -51,11 +53,23 @@ export async function POST(request: Request) {
     );
   }
 
+  const rawCustomKey = request.headers.get("x-gemini-api-key")?.trim();
+  if (rawCustomKey && !CUSTOM_KEY_PATTERN.test(rawCustomKey)) {
+    return NextResponse.json(
+      {
+        error: "invalid_request",
+        details: "Invalid custom Gemini API key format",
+        fallbackRecommended: false,
+      },
+      { status: 400 }
+    );
+  }
+
   try {
     const items = await extractBriefWithGemini(
       parsed.data.maskedText,
       parsed.data.scanHints,
-      undefined,
+      rawCustomKey || undefined,
       parsed.data.maskedPriorContext
     );
     return NextResponse.json({ items }, { status: 200 });

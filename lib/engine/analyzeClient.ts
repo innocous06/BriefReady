@@ -16,6 +16,7 @@ const DEFAULT_TIMEOUT_MS = 20_000;
 export interface AnalyzeClientOptions {
   forceFallback?: boolean;
   priorContext?: string;
+  customApiKey?: string;
   fetchFn?: typeof fetch;
   timeoutMs?: number;
 }
@@ -65,10 +66,18 @@ export async function analyzeRequest(
     options.timeoutMs ?? DEFAULT_TIMEOUT_MS
   );
 
+  const trimmedCustomKey = options.customApiKey?.trim();
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+  };
+  if (trimmedCustomKey) {
+    headers["x-gemini-api-key"] = trimmedCustomKey;
+  }
+
   try {
     const response = await fetchImpl("/api/analyze", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers,
       body: JSON.stringify({
         maskedText: prepared.maskedText,
         scanHints: prepared.scanHints,
