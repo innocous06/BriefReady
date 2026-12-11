@@ -7,7 +7,7 @@ import {
   type VerifiedItem,
 } from "@/lib/types/brief";
 import { FIELD_META_BY_ID } from "@/lib/rules/schema";
-import { deriveFieldStatus } from "@/lib/engine/guards";
+import { deriveFieldStatus, hasSafetyFlags } from "@/lib/engine/guards";
 import type { QuestionScope } from "@/lib/engine/exportFormat";
 import {
   buildPrioritizedQuestions,
@@ -57,7 +57,29 @@ export type WorkspaceAction =
   | { type: "SET_ACTIVE_TAB"; tab: WorkspaceTab }
   | { type: "SET_ACTIVE_ITEM"; itemId: string | null }
   | { type: "TOGGLE_CHECKLIST_ITEM"; itemId: string }
-  | { type: "SET_QUESTION_SCOPE"; scope: QuestionScope };
+  | { type: "SET_QUESTION_SCOPE"; scope: QuestionScope }
+  | { type: "CONFIRM_ALL_CLEAN_FALLBACK" };
+
+export function countCleanFallbackHits(
+  analysis: BriefAnalysis | null
+): number {
+  if (!analysis) return 0;
+  let count = 0;
+  for (const fieldId of FIELD_IDS) {
+    const field = analysis.fields[fieldId];
+    if (field.status === "na") continue;
+    for (const item of field.items) {
+      if (
+        item.status === "detected_needs_review" &&
+        !hasSafetyFlags(item.flags) &&
+        item.polarity !== "exclude"
+      ) {
+        count += 1;
+      }
+    }
+  }
+  return count;
+}
 
 function syncQuestions(
   fields: Record<FieldId, FieldAudit>,
@@ -557,6 +579,43 @@ export function briefReducer(
           questions: nextQuestions,
         },
       };
+    }
+
+    case "CONFIRM_ALL_CLEAN_FALLBACK": {
+      if (!state.analysis) return state;
+      const nextFields = { ...state.analysis.fields };
+      let changed = false;
+
+      for (const fieldId of FIELD_IDS) {
+        const field = nextFields[fieldId];
+        if (field.status === "na") continue;
+        let fieldChanged = false;
+        const nextItems = field.items.map((item) => {
+          if (
+            item.status === "detected_needs_review" &&
+            !hasSafetyFlags(item.flags) &&
+            item.polarity !== "exclude"
+          ) {
+            fieldChanged = true;
+            changed = true;
+            return {
+              ...item,
+              status: "confirmed" as const,
+            };
+          }
+          return item;
+        });
+        if (fieldChanged) {
+          nextFields[fieldId] = {
+            ...field,
+            status: deriveFieldStatus(nextItems),
+            items: nextItems,
+          };
+        }
+      }
+
+      if (!changed) return state;
+      return recomputeAfterFieldChange(state, nextFields);
     }
 
     default:

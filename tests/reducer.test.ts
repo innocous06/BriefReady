@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { maskPII } from "@/lib/engine/masker";
+import { runRuleOnlyFallback } from "@/lib/engine/fallback";
 import { buildHybridAnalysis } from "@/lib/engine/pipeline";
 import {
   briefReducer,
+  countCleanFallbackHits,
   initialWorkspaceState,
 } from "@/lib/engine/reducer";
 import { buildHighlightSegments } from "@/lib/engine/highlightSegments";
@@ -376,5 +378,43 @@ describe("workspace reducer and deliverables filtering", () => {
     expect(
       state.analysis!.questions.some((q) => q.fieldId === "revisions")
     ).toBe(false);
+  });
+
+  it("CONFIRM_ALL_CLEAN_FALLBACK confirms only clean unflagged detected_needs_review hits and leaves flagged or conflicting items untouched", () => {
+    const text = [
+      "Need Home page and Contact form.",
+      "We don't need a blog yet.",
+      "Our competitor's site looks modern.",
+      "Launch by 10 May. Marketing says go live on 25 May.",
+    ].join(" ");
+    const analysis = runRuleOnlyFallback(text);
+    const cleanCountBefore = countCleanFallbackHits(analysis);
+    expect(cleanCountBefore).toBeGreaterThan(0);
+
+    let state = briefReducer(initialWorkspaceState, {
+      type: "SET_ANALYSIS",
+      analysis,
+    });
+    const scoreBefore = state.analysis!.readinessScore;
+
+    state = briefReducer(state, { type: "CONFIRM_ALL_CLEAN_FALLBACK" });
+
+    expect(countCleanFallbackHits(state.analysis)).toBe(0);
+    expect(state.analysis!.fields.core_features.status).toBe("confirmed");
+    expect(state.analysis!.fields.design_references.status).toBe("unclear");
+    expect(state.analysis!.fields.deadline.status).toBe("contradiction");
+    // pages_sections still contains the negated blog item alongside confirmed Home
+    expect(state.analysis!.fields.pages_sections.status).toBe("unclear");
+    expect(
+      state.analysis!.fields.pages_sections.items.find(
+        (i) => i.evidenceSpan.toLowerCase() === "home"
+      )?.status
+    ).toBe("confirmed");
+    expect(
+      state.analysis!.fields.pages_sections.items.find(
+        (i) => i.evidenceSpan.toLowerCase() === "blog"
+      )?.status
+    ).toBe("unclear");
+    expect(state.analysis!.readinessScore).toBeGreaterThan(scoreBefore);
   });
 });

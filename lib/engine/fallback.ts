@@ -1,166 +1,219 @@
 import nlp from "compromise";
 import {
-  FIELD_IDS,
   type BriefAnalysis,
-  type FieldAudit,
   type FieldId,
-  type OffsetReplacement,
-  type VerifiedItem,
 } from "@/lib/types/brief";
-import { FIELD_META_BY_ID } from "@/lib/rules/schema";
 import {
   FALLBACK_KEYWORD_ROUTER,
   findNegationMatches,
-  findPromptInjectionMatches,
-  findThirdPartyMatches,
-  findVagueMatchesInSpan,
 } from "@/lib/rules/lexicons";
-import {
-  mapMaskedSpanToOriginal,
-  maskPII,
-  unmaskText,
-} from "@/lib/engine/masker";
+import { maskPII } from "@/lib/engine/masker";
 import { scanMaskedText } from "@/lib/engine/scanner";
+import { sliceContextClause } from "@/lib/engine/verifier";
 import {
-  sliceContextClause,
-  verifyQuoteInMaskedText,
-  type TextRange,
-} from "@/lib/engine/verifier";
+  evaluateSafetyGuards,
+  type SafetyGuardInputItem,
+} from "@/lib/engine/guards";
 import {
   buildPrioritizedQuestions,
   calculateReadiness,
 } from "@/lib/engine/readiness";
 
-interface CandidateHit {
-  fieldId: FieldId;
-  value: string;
-  evidenceSpan: string;
+const CONTENT_DELIVERY_CUE_REGEX =
+  /\b(?:copy|assets|content|screenshots|images)\b/i;
+const LAUNCH_DEADLINE_CUE_REGEX =
+  /\b(?:launch|go\s+live|deadline|due)\b/i;
+
+const ANCHORED_BUDGET_REGEX =
+  /(?:fixed\s+)?budget(?:\s+is|\s+of)?\s*[:\-]?\s*([$€£\u20B9]\s*\d[\d,]*(?:\.\d+)?(?:\s?[kKmM])?)/gi;
+
+const ANCHORED_DEADLINE_BEFORE_REGEX =
+  /(?:launch|go\s+live|deadline|due)(?:\s+(?:is|on|by|date))?\s*[:\-]?\s*$/i;
+
+const ANCHORED_REVISIONS_REGEX =
+  /^\d+\s+(?:rounds?\s+of\s+)?revisions?$/i;
+
+const POST_LAUNCH_SUPPORT_REGEX =
+  /\b\d+\s+(?:days?|weeks?|months?)\s+(?:of\s+)?(?:post[- ]?launch\s+)?(?:bug(?:[- ]?fix)?\s+)?(?:support|maintenance)\b/gi;
+
+function isInsideLineHeadingBeforeColon(
+  maskedText: string,
+  matchStart: number,
+  matchEnd: number
+): boolean {
+  const prevNewline = maskedText.lastIndexOf("\n", matchStart - 1);
+  const lineStart = prevNewline === -1 ? 0 : prevNewline + 1;
+  const nextNewline = maskedText.indexOf("\n", matchEnd);
+  const lineEnd = nextNewline === -1 ? maskedText.length : nextNewline;
+
+  const afterOnLine = maskedText.slice(matchEnd, lineEnd);
+  const colonOffset = afterOnLine.indexOf(":");
+  if (colonOffset === -1) return false;
+
+  const prefixBeforeColon = maskedText
+    .slice(lineStart, matchEnd + colonOffset)
+    .trim();
+  if (prefixBeforeColon.length === 0 || prefixBeforeColon.length > 32) {
+    return false;
+  }
+  if (!/^[A-Za-z0-9\s&/,-]+$/.test(prefixBeforeColon)) {
+    return false;
+  }
+  const wordCount = prefixBeforeColon.split(/\s+/).length;
+  if (wordCount > 4) return false;
+
+  if (
+    /\b(?:we|our|my|i|need|want|will|provide|supply|include|build|has|have|is|are)\b/i.test(
+      prefixBeforeColon
+    )
+  ) {
+    return false;
+  }
+  return true;
 }
 
-function addFallbackItem(
-  grouped: Record<FieldId, VerifiedItem[]>,
-  claimedRanges: TextRange[],
+function isBudgetStrictlyAnchored(clause: string, span: string): boolean {
+  const target = span.replace(/\s+/g, " ").trim().toLowerCase();
+  const regex = new RegExp(
+    ANCHORED_BUDGET_REGEX.source,
+    ANCHORED_BUDGET_REGEX.flags
+  );
+  let match: RegExpExecArray | null;
+  while ((match = regex.exec(clause)) !== null) {
+    const amount = (match[1] ?? "").replace(/\s+/g, " ").trim().toLowerCase();
+    if (amount === target) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function isDeadlineStrictlyAnchored(
   maskedText: string,
-  replacements: readonly OffsetReplacement[],
-  candidate: CandidateHit,
-  counter: number
-): void {
-  const match = verifyQuoteInMaskedText(
-    maskedText,
-    candidate.evidenceSpan,
-    claimedRanges
-  );
-  if (!match) return;
-
-  const duplicateInField = grouped[candidate.fieldId].some(
-    (existing) =>
-      existing.maskedStart < match.end && match.start < existing.maskedEnd
-  );
-  if (duplicateInField) return;
-
-  claimedRanges.push({ start: match.start, end: match.end });
-  const { origStart, origEnd } = mapMaskedSpanToOriginal(
-    match.start,
-    match.end,
-    replacements
-  );
-  const contextClause = sliceContextClause(maskedText, match.start, match.end);
-  if (findPromptInjectionMatches(contextClause).length > 0) {
-    return;
-  }
-
-  const flags: string[] = ["fallback_mode"];
-  for (const hit of findVagueMatchesInSpan(
-    candidate.fieldId,
-    match.matchedText
-  )) {
-    flags.push(`vague_term:${hit}`);
-  }
-  const negationHits = findNegationMatches(contextClause);
-  for (const hit of negationHits) {
-    flags.push(`check_negation:${hit}`);
-  }
-  for (const hit of findThirdPartyMatches(contextClause)) {
-    flags.push(`third_party_reference:${hit}`);
-  }
-
-  const hasNegation = negationHits.length > 0;
-
-  grouped[candidate.fieldId].push({
-    id: `fb_${candidate.fieldId}_${counter}`,
-    fieldId: candidate.fieldId,
-    value: unmaskText(candidate.value, replacements),
-    polarity: hasNegation ? "exclude" : "include",
-    status: "detected_needs_review",
-    evidenceSpan: unmaskText(match.matchedText, replacements),
-    maskedStart: match.start,
-    maskedEnd: match.end,
-    origStart,
-    origEnd,
-    contextClause: unmaskText(contextClause, replacements),
-    flags,
-    question: FIELD_META_BY_ID[candidate.fieldId].defaultQuestion,
-    isOutOfScope: hasNegation,
-  });
+  spanStart: number,
+  spanEnd: number
+): boolean {
+  const clause = sliceContextClause(maskedText, spanStart, spanEnd);
+  const clauseStart = maskedText.indexOf(clause, Math.max(0, spanStart - clause.length));
+  if (clauseStart === -1) return false;
+  const relStart = spanStart - clauseStart;
+  if (relStart < 0) return false;
+  const beforeSpan = clause.slice(0, relStart);
+  return ANCHORED_DEADLINE_BEFORE_REGEX.test(beforeSpan);
 }
 
 export function runRuleOnlyFallback(originalText: string): BriefAnalysis {
   const { maskedText, replacements } = maskPII(originalText);
   const scanHints = scanMaskedText(maskedText);
 
-  const grouped: Record<FieldId, VerifiedItem[]> = FIELD_IDS.reduce(
-    (acc, fieldId) => {
-      acc[fieldId] = [];
-      return acc;
-    },
-    {} as Record<FieldId, VerifiedItem[]>
-  );
+  const candidates: SafetyGuardInputItem[] = [];
+  const coveredFieldRanges = new Map<FieldId, Array<{ start: number; end: number }>>();
 
-  const claimedRanges: TextRange[] = [];
-  let counter = 0;
+  const markFieldRangeCovered = (
+    fieldId: FieldId,
+    start: number,
+    end: number
+  ) => {
+    const list = coveredFieldRanges.get(fieldId) ?? [];
+    list.push({ start, end });
+    coveredFieldRanges.set(fieldId, list);
+  };
+
+  const overlapsFieldRange = (
+    fieldId: FieldId,
+    start: number,
+    end: number
+  ): boolean => {
+    const list = coveredFieldRanges.get(fieldId);
+    if (!list) return false;
+    return list.some((r) => r.start < end && start < r.end);
+  };
+
+  const pushCandidate = (
+    fieldId: FieldId,
+    value: string,
+    evidenceSpan: string,
+    spanStart: number,
+    spanEnd: number,
+    anchored: boolean
+  ) => {
+    markFieldRangeCovered(fieldId, spanStart, spanEnd);
+    const clause = sliceContextClause(maskedText, spanStart, spanEnd);
+    const hasNegation = findNegationMatches(clause).length > 0;
+    candidates.push({
+      fieldId,
+      value,
+      polarity: hasNegation ? "exclude" : "include",
+      proposedStatus: anchored ? "confirmed" : "unclear",
+      evidenceSpan,
+      expectedStart: spanStart,
+      expectedEnd: spanEnd,
+    });
+  };
 
   for (const hint of scanHints) {
     if (hint.type === "date") {
-      counter += 1;
-      addFallbackItem(
-        grouped,
-        claimedRanges,
+      const clause = sliceContextClause(maskedText, hint.start, hint.end);
+      if (
+        CONTENT_DELIVERY_CUE_REGEX.test(clause) &&
+        !LAUNCH_DEADLINE_CUE_REGEX.test(clause)
+      ) {
+        continue;
+      }
+      const anchored = isDeadlineStrictlyAnchored(
         maskedText,
-        replacements,
-        {
-          fieldId: "deadline",
-          value: hint.normalized ? `${hint.text} (${hint.normalized})` : hint.text,
-          evidenceSpan: hint.text,
-        },
-        counter
+        hint.start,
+        hint.end
+      );
+      pushCandidate(
+        "deadline",
+        hint.normalized ? `${hint.text} (${hint.normalized})` : hint.text,
+        hint.text,
+        hint.start,
+        hint.end,
+        anchored
       );
     } else if (hint.type === "money") {
-      counter += 1;
-      addFallbackItem(
-        grouped,
-        claimedRanges,
-        maskedText,
-        replacements,
-        {
-          fieldId: "budget",
-          value: hint.text,
-          evidenceSpan: hint.text,
-        },
-        counter
+      const clause = sliceContextClause(maskedText, hint.start, hint.end);
+      const anchored = isBudgetStrictlyAnchored(clause, hint.text);
+      pushCandidate(
+        "budget",
+        hint.text,
+        hint.text,
+        hint.start,
+        hint.end,
+        anchored
       );
     } else if (hint.type === "number" && hint.fieldId) {
-      counter += 1;
-      addFallbackItem(
-        grouped,
-        claimedRanges,
-        maskedText,
-        replacements,
-        {
-          fieldId: hint.fieldId,
-          value: hint.text,
-          evidenceSpan: hint.text,
-        },
-        counter
+      const anchored =
+        hint.fieldId === "revisions" &&
+        ANCHORED_REVISIONS_REGEX.test(hint.text.trim());
+      pushCandidate(
+        hint.fieldId,
+        hint.text,
+        hint.text,
+        hint.start,
+        hint.end,
+        anchored
+      );
+    }
+  }
+
+  {
+    const supportRegex = new RegExp(
+      POST_LAUNCH_SUPPORT_REGEX.source,
+      POST_LAUNCH_SUPPORT_REGEX.flags
+    );
+    let supportMatch: RegExpExecArray | null;
+    while ((supportMatch = supportRegex.exec(maskedText)) !== null) {
+      const span = supportMatch[0];
+      pushCandidate(
+        "post_launch_support",
+        span,
+        span,
+        supportMatch.index,
+        supportMatch.index + span.length,
+        true
       );
     }
   }
@@ -170,19 +223,33 @@ export function runRuleOnlyFallback(originalText: string): BriefAnalysis {
   for (const money of moneyPhrases) {
     const trimmed = money.trim();
     if (!trimmed) continue;
-    counter += 1;
-    addFallbackItem(
-      grouped,
-      claimedRanges,
-      maskedText,
-      replacements,
-      {
-        fieldId: "budget",
-        value: trimmed,
-        evidenceSpan: trimmed,
-      },
-      counter
+    const idx = maskedText.indexOf(trimmed);
+    if (idx === -1) continue;
+    const clause = sliceContextClause(maskedText, idx, idx + trimmed.length);
+    const anchored = isBudgetStrictlyAnchored(clause, trimmed);
+    pushCandidate(
+      "budget",
+      trimmed,
+      trimmed,
+      idx,
+      idx + trimmed.length,
+      anchored
     );
+  }
+
+  // Push vague_term hints before bare keyword matching so vague phrases like "few pages"
+  // are never shadowed by a shorter bare keyword match ("pages").
+  for (const hint of scanHints) {
+    if (hint.type === "vague_term" && hint.fieldId) {
+      pushCandidate(
+        hint.fieldId,
+        hint.text,
+        hint.text,
+        hint.start,
+        hint.end,
+        false
+      );
+    }
   }
 
   for (const [rawFieldId, keywords] of Object.entries(
@@ -202,50 +269,52 @@ export function runRuleOnlyFallback(originalText: string): BriefAnalysis {
       while ((match = regex.exec(maskedText)) !== null) {
         const matchedWord = match[1];
         if (!matchedWord) continue;
-        counter += 1;
-        addFallbackItem(
-          grouped,
-          claimedRanges,
-          maskedText,
-          replacements,
-          {
-            fieldId,
-            value: matchedWord,
-            evidenceSpan: matchedWord,
-          },
-          counter
+        const wordOffset = match[0].length - matchedWord.length;
+        const matchStart = match.index + wordOffset;
+        const matchEnd = matchStart + matchedWord.length;
+        const afterMatch = maskedText.slice(matchEnd);
+
+        // Skip section heading labels (e.g., "Pages:", "Content & delivery:", "Done & revisions:")
+        if (
+          /^\s*:/.test(afterMatch) ||
+          isInsideLineHeadingBeforeColon(maskedText, matchStart, matchEnd)
+        ) {
+          continue;
+        }
+
+        // Skip style modifiers (e.g., "Stripe-inspired typography", "Stripe style")
+        if (
+          /^(?:\s*-\s*(?:inspired|style)|\s+(?:inspired|style))(?=$|[^a-z0-9_])/i.test(
+            afterMatch
+          )
+        ) {
+          continue;
+        }
+
+        // Skip bare keyword hits already covered by a structured span in this field (e.g., "pages" inside "5 pages")
+        if (overlapsFieldRange(fieldId, matchStart, matchEnd)) {
+          continue;
+        }
+
+        pushCandidate(
+          fieldId,
+          matchedWord,
+          matchedWord,
+          matchStart,
+          matchEnd,
+          false
         );
       }
     }
   }
 
-  for (const hint of scanHints) {
-    if (hint.type === "vague_term" && hint.fieldId) {
-      counter += 1;
-      addFallbackItem(
-        grouped,
-        claimedRanges,
-        maskedText,
-        replacements,
-        {
-          fieldId: hint.fieldId,
-          value: hint.text,
-          evidenceSpan: hint.text,
-        },
-        counter
-      );
-    }
-  }
-
-  const fields = {} as Record<FieldId, FieldAudit>;
-  for (const fieldId of FIELD_IDS) {
-    const items = grouped[fieldId];
-    fields[fieldId] = {
-      fieldId,
-      status: items.length > 0 ? "detected_needs_review" : "missing",
-      items,
-    };
-  }
+  const fields = evaluateSafetyGuards(
+    originalText,
+    maskedText,
+    replacements,
+    candidates,
+    { mode: "fallback", idPrefix: "fb", includeFallbackFlag: true }
+  );
 
   const { readinessScore, weightedEarned, weightedTotal } =
     calculateReadiness(fields);
