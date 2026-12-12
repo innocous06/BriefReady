@@ -11,6 +11,10 @@ import {
   buildPrioritizedQuestions,
   calculateReadiness,
 } from "@/lib/engine/readiness";
+import {
+  collectVerifiedOriginalRanges,
+  findUncoveredSentences,
+} from "@/lib/engine/uncovered";
 
 export interface PreparedAIRequest {
   originalText: string;
@@ -40,11 +44,16 @@ export function buildHybridAnalysis(
     originalText,
     prep.maskedText,
     prep.replacements,
-    rawItems
+    rawItems,
+    { scanHints: prep.scanHints }
   );
   const { readinessScore, weightedEarned, weightedTotal } =
     calculateReadiness(fields);
   const questions = buildPrioritizedQuestions(fields);
+  const uncoveredSentences = findUncoveredSentences(
+    originalText,
+    collectVerifiedOriginalRanges(fields)
+  );
 
   return {
     mode: "hybrid",
@@ -57,5 +66,6 @@ export function buildHybridAnalysis(
     readinessScore,
     weightedEarned,
     weightedTotal,
+    uncoveredSentences,
   };
 }

@@ -158,5 +158,30 @@ describe("rule-only fallback engine", () => {
         (i) => i.evidenceSpan.toLowerCase() === "content"
       )
     ).toBe(false);
+
+    // Valid R04 asset date (2026-12-16 < 2026-12-28) stays on content_provider and never triggers deadline contradiction
+    expect(
+      res04.fields.content_provider.items.some(
+        (i) => i.evidenceSpan === "2026-12-16"
+      )
+    ).toBe(true);
+    expect(res04.fields.deadline.status).toBe("confirmed");
+  });
+
+  it("flags causal contradiction when asset delivery date is on or after launch date in fallback mode", () => {
+    const impossible = runRuleOnlyFallback(
+      "Launch on 2026-10-10. Marketing will send final copy and screenshots on 2026-10-15."
+    );
+    expect(impossible.fields.deadline.status).toBe("contradiction");
+    expect(
+      impossible.fields.deadline.items.some((i) =>
+        i.flags.includes("causal_schedule_conflict")
+      )
+    ).toBe(true);
+
+    const sameDay = runRuleOnlyFallback(
+      "Go live on 2026-10-10. Final copy arrives 2026-10-10."
+    );
+    expect(sameDay.fields.deadline.status).toBe("contradiction");
   });
 });

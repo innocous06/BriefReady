@@ -88,6 +88,8 @@ export const VerifiedItemSchema = z.object({
   flags: z.array(z.string()),
   question: z.string().optional(),
   isOutOfScope: z.boolean().optional(),
+  userEdited: z.boolean().optional(),
+  originalValue: z.string().optional(),
 });
 export type VerifiedItem = z.infer<typeof VerifiedItemSchema>;
 
@@ -113,6 +115,13 @@ export const ClientQuestionSchema = z.object({
 });
 export type ClientQuestion = z.infer<typeof ClientQuestionSchema>;
 
+export const UncoveredSentenceSchema = z.object({
+  text: z.string(),
+  start: z.number().int().nonnegative(),
+  end: z.number().int().nonnegative(),
+});
+export type UncoveredSentence = z.infer<typeof UncoveredSentenceSchema>;
+
 export const BriefAnalysisSchema = z.object({
   mode: z.enum(["hybrid", "fallback"]),
   originalText: z.string(),
@@ -124,5 +133,6 @@ export const BriefAnalysisSchema = z.object({
   readinessScore: z.number(),
   weightedEarned: z.number(),
   weightedTotal: z.number(),
+  uncoveredSentences: z.array(UncoveredSentenceSchema).optional(),
 });
 export type BriefAnalysis = z.infer<typeof BriefAnalysisSchema>;

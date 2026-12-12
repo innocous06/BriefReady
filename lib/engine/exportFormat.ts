@@ -7,7 +7,31 @@ import type {
 import { BRIEF_SCHEMA, FIELD_META_BY_ID } from "@/lib/rules/schema";
 
 export type ExportFormat = "plain" | "markdown";
+export type EmailTone = "professional" | "friendly" | "concise";
 export type QuestionScope = "full_intake" | "this_message_only";
+
+export const DEFAULT_EMAIL_COPY: Record<
+  EmailTone,
+  { opening: string; closing: string }
+> = {
+  professional: {
+    opening:
+      "Thanks for sending over the project details! Before I prepare an accurate timeline and quote, could you confirm a few quick points?",
+    closing:
+      "Once we confirm these details, I can share a clear deliverables breakdown and fixed timeline.\n\nBest regards,",
+  },
+  friendly: {
+    opening:
+      "Thanks so much for reaching out about your project! Before I put together your timeline and estimate, could you clarify a few quick things?",
+    closing:
+      "Once we lock these in, I will send over a clear deliverables breakdown and launch plan.\n\nLooking forward to working together,",
+  },
+  concise: {
+    opening: "Before finalizing scope and timeline, please confirm:",
+    closing:
+      "Once confirmed, I will send the deliverables breakdown and schedule.\n\nThanks,",
+  },
+};
 
 export const BUILDABLE_DELIVERABLE_FIELDS: readonly FieldId[] = [
   "pages_sections",
@@ -202,10 +226,17 @@ export function filterQuestionsByScope(
   );
 }
 
+export interface EmailDraftOptions {
+  tone?: EmailTone;
+  opening?: string;
+  closing?: string;
+}
+
 export function formatClientQuestionsEmail(
   analysis: BriefAnalysis,
   format: ExportFormat,
-  scope: QuestionScope = "full_intake"
+  scope: QuestionScope = "full_intake",
+  options?: EmailDraftOptions
 ): string {
   const selected = filterQuestionsByScope(analysis.questions, scope).filter(
     (q) => q.selected
@@ -214,15 +245,55 @@ export function formatClientQuestionsEmail(
     return "No client questions selected.";
   }
 
-  const greeting =
+  const tone: EmailTone = options?.tone ?? "professional";
+  const defaults = DEFAULT_EMAIL_COPY[tone];
+  const openingText =
+    options?.opening !== undefined && options.opening.trim().length > 0
+      ? options.opening.trim()
+      : defaults.opening;
+  const closingText =
+    options?.closing !== undefined && options.closing.trim().length > 0
+      ? options.closing.trim()
+      : defaults.closing;
+
+  const greetingHeader =
     format === "markdown"
-      ? "Subject: Quick questions before we finalize scope and quote\n\nHi there,\n\nThanks for sending over the project details! Before I prepare an accurate timeline and quote, could you confirm a few quick points?"
-      : "Subject: Quick questions before we finalize scope and quote\n\nHi there,\n\nThanks for sending over the project details! Before I prepare an accurate timeline and quote, could you confirm a few quick points?";
+      ? `Subject: Quick questions before we finalize scope and quote\n\nHi there,\n\n${openingText}`
+      : `Subject: Quick questions before we finalize scope and quote\n\nHi there,\n\n${openingText}`;
 
   const numbered = selected.map((q, idx) => `${idx + 1}. ${q.text}`);
 
-  const closing =
-    "Once we confirm these details, I can share a clear deliverables breakdown and fixed timeline.\n\nBest regards,";
+  return [greetingHeader, "", numbered.join("\n"), "", closingText].join("\n");
+}
 
-  return [greeting, "", numbered.join("\n"), "", closing].join("\n");
+export function formatAnalysisJson(
+  analysis: BriefAnalysis,
+  checklistChecked: Record<string, boolean> = {},
+  scope: QuestionScope = "full_intake",
+  emailOptions?: EmailDraftOptions
+): string {
+  const deliverables = getDeliverableItems(analysis).map((item) => ({
+    ...item,
+    completed: Boolean(checklistChecked[item.id]),
+  }));
+  const outOfScope = getOutOfScopeItems(analysis);
+  const scopedQuestions = filterQuestionsByScope(analysis.questions, scope);
+
+  return JSON.stringify(
+    {
+      exportedAt: new Date().toISOString(),
+      mode: analysis.mode,
+      readinessScore: analysis.readinessScore,
+      weightedEarned: analysis.weightedEarned,
+      weightedTotal: analysis.weightedTotal,
+      fields: analysis.fields,
+      deliverables,
+      outOfScope,
+      questions: scopedQuestions,
+      emailDraft: formatClientQuestionsEmail(analysis, "plain", scope, emailOptions),
+      uncoveredSentences: analysis.uncoveredSentences ?? [],
+    },
+    null,
+    2
+  );
 }

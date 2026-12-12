@@ -8,11 +8,19 @@ import {
 } from "@/lib/types/brief";
 import { FIELD_META_BY_ID } from "@/lib/rules/schema";
 import { deriveFieldStatus, hasSafetyFlags } from "@/lib/engine/guards";
-import type { QuestionScope } from "@/lib/engine/exportFormat";
+import {
+  DEFAULT_EMAIL_COPY,
+  type EmailTone,
+  type QuestionScope,
+} from "@/lib/engine/exportFormat";
 import {
   buildPrioritizedQuestions,
   calculateReadiness,
 } from "@/lib/engine/readiness";
+import {
+  collectVerifiedOriginalRanges,
+  findUncoveredSentences,
+} from "@/lib/engine/uncovered";
 
 export type WorkspaceTab = "brief" | "deliverables" | "questions";
 export type { QuestionScope };
@@ -26,6 +34,10 @@ export interface WorkspaceState {
   activeItemId: string | null;
   focusedQuestionId: string | null;
   questionScope: QuestionScope;
+  dismissedGapChipIds: string[];
+  emailTone: EmailTone;
+  emailOpening: string;
+  emailClosing: string;
 }
 
 export const initialWorkspaceState: WorkspaceState = {
@@ -37,6 +49,10 @@ export const initialWorkspaceState: WorkspaceState = {
   activeItemId: null,
   focusedQuestionId: null,
   questionScope: "full_intake",
+  dismissedGapChipIds: [],
+  emailTone: "professional",
+  emailOpening: DEFAULT_EMAIL_COPY.professional.opening,
+  emailClosing: DEFAULT_EMAIL_COPY.professional.closing,
 };
 
 export type WorkspaceAction =
@@ -47,13 +63,29 @@ export type WorkspaceAction =
   | { type: "DOWNGRADE_TO_UNCLEAR"; fieldId: FieldId; itemId: string }
   | { type: "DISMISS_ITEM"; fieldId: FieldId; itemId: string }
   | { type: "EDIT_ITEM_VALUE"; fieldId: FieldId; itemId: string; value: string }
+  | { type: "RESTORE_ITEM_VALUE"; fieldId: FieldId; itemId: string }
   | { type: "MARK_FIELD_NA"; fieldId: FieldId }
   | { type: "SET_MANUAL_FIELD_VALUE"; fieldId: FieldId; value: string }
+  | {
+      type: "ADD_ITEM_FROM_UNCOVERED";
+      fieldId: FieldId;
+      text: string;
+      start: number;
+      end: number;
+    }
+  | { type: "DISMISS_GAP_CHIP"; chipId: string }
+  | { type: "ADD_GAP_QUESTION"; chipId: string; fieldId: FieldId; text: string }
   | { type: "TOGGLE_QUESTION"; id: string }
   | { type: "EDIT_QUESTION"; id: string; text: string }
   | { type: "REORDER_QUESTION"; id: string; direction: "up" | "down" }
   | { type: "ADD_CUSTOM_QUESTION"; text: string; fieldId?: FieldId }
   | { type: "FOCUS_QUESTION_FOR_ITEM"; fieldId: FieldId; itemId: string }
+  | {
+      type: "SET_EMAIL_PREFS";
+      tone?: EmailTone;
+      opening?: string;
+      closing?: string;
+    }
   | { type: "SET_ACTIVE_TAB"; tab: WorkspaceTab }
   | { type: "SET_ACTIVE_ITEM"; itemId: string | null }
   | { type: "TOGGLE_CHECKLIST_ITEM"; itemId: string }
@@ -129,6 +161,10 @@ function recomputeAfterFieldChange(
   const { readinessScore, weightedEarned, weightedTotal } =
     calculateReadiness(nextFields);
   const nextQuestions = syncQuestions(nextFields, state.analysis.questions);
+  const uncoveredSentences = findUncoveredSentences(
+    state.analysis.originalText,
+    collectVerifiedOriginalRanges(nextFields)
+  );
 
   return {
     ...state,
@@ -140,6 +176,7 @@ function recomputeAfterFieldChange(
       weightedEarned,
       weightedTotal,
       questions: nextQuestions,
+      uncoveredSentences,
     },
   };
 }
@@ -171,14 +208,12 @@ export function briefReducer(
   switch (action.type) {
     case "SET_ANALYSIS":
       return {
+        ...initialWorkspaceState,
         analysis: action.analysis,
         fallbackReason: action.fallbackReason,
-        priorFieldSnapshots: {},
-        checklistChecked: {},
-        activeTab: "brief",
-        activeItemId: null,
-        focusedQuestionId: null,
-        questionScope: "full_intake",
+        emailTone: state.emailTone,
+        emailOpening: state.emailOpening,
+        emailClosing: state.emailClosing,
       };
 
     case "CLEAR_ANALYSIS":
@@ -345,10 +380,35 @@ export function briefReducer(
         state.analysis.fields,
         action.fieldId,
         action.itemId,
-        (item) => ({
-          ...item,
-          value: nextValue,
-        })
+        (item) => {
+          const baseline = item.originalValue ?? item.value;
+          const edited = nextValue !== baseline;
+          return {
+            ...item,
+            value: nextValue,
+            originalValue: edited ? baseline : undefined,
+            userEdited: edited ? true : undefined,
+          };
+        }
+      );
+      return recomputeAfterFieldChange(state, nextFields);
+    }
+
+    case "RESTORE_ITEM_VALUE": {
+      if (!state.analysis) return state;
+      const nextFields = updateItemInField(
+        state.analysis.fields,
+        action.fieldId,
+        action.itemId,
+        (item) => {
+          if (item.originalValue === undefined) return item;
+          return {
+            ...item,
+            value: item.originalValue,
+            originalValue: undefined,
+            userEdited: undefined,
+          };
+        }
       );
       return recomputeAfterFieldChange(state, nextFields);
     }
@@ -616,6 +676,113 @@ export function briefReducer(
 
       if (!changed) return state;
       return recomputeAfterFieldChange(state, nextFields);
+    }
+
+    case "ADD_ITEM_FROM_UNCOVERED": {
+      if (!state.analysis) return state;
+      const trimmed = action.text.trim();
+      if (!trimmed) return state;
+      const current = state.analysis.fields[action.fieldId];
+      const itemId = `uncovered_${action.fieldId}_${action.start}_${action.end}`;
+      if (current.items.some((i) => i.id === itemId)) {
+        return { ...state, activeItemId: itemId };
+      }
+      const promotedItem: VerifiedItem = {
+        id: itemId,
+        fieldId: action.fieldId,
+        value: trimmed,
+        polarity: "include",
+        status: "confirmed",
+        evidenceSpan: trimmed,
+        maskedStart: 0,
+        maskedEnd: 0,
+        origStart: action.start,
+        origEnd: action.end,
+        contextClause: trimmed,
+        flags: ["manual_user_promotion"],
+        isOutOfScope: false,
+      };
+      const nextItems = [...current.items, promotedItem];
+      const nextFields = {
+        ...state.analysis.fields,
+        [action.fieldId]: {
+          fieldId: action.fieldId,
+          status: deriveFieldStatus(nextItems),
+          items: nextItems,
+        },
+      };
+      return recomputeAfterFieldChange(state, nextFields, {
+        activeItemId: itemId,
+      });
+    }
+
+    case "DISMISS_GAP_CHIP": {
+      if (state.dismissedGapChipIds.includes(action.chipId)) {
+        return state;
+      }
+      return {
+        ...state,
+        dismissedGapChipIds: [...state.dismissedGapChipIds, action.chipId],
+      };
+    }
+
+    case "ADD_GAP_QUESTION": {
+      if (!state.analysis) return state;
+      const trimmed = action.text.trim();
+      if (!trimmed) return state;
+      const customId = `q_custom_gap_${action.chipId}`;
+      const alreadyExists = state.analysis.questions.some(
+        (q) => q.id === customId || q.text.toLowerCase() === trimmed.toLowerCase()
+      );
+      const nextDismissed = state.dismissedGapChipIds.includes(action.chipId)
+        ? state.dismissedGapChipIds
+        : [...state.dismissedGapChipIds, action.chipId];
+      if (alreadyExists) {
+        return {
+          ...state,
+          dismissedGapChipIds: nextDismissed,
+        };
+      }
+      const newQuestion: ClientQuestion = {
+        id: customId,
+        fieldId: action.fieldId,
+        priority: FIELD_META_BY_ID[action.fieldId].priority,
+        status: "unclear",
+        text: trimmed,
+        selected: true,
+      };
+      return {
+        ...state,
+        dismissedGapChipIds: nextDismissed,
+        analysis: {
+          ...state.analysis,
+          questions: [...state.analysis.questions, newQuestion],
+        },
+      };
+    }
+
+    case "SET_EMAIL_PREFS": {
+      const nextTone = action.tone ?? state.emailTone;
+      const prevDefaults = DEFAULT_EMAIL_COPY[state.emailTone];
+      const nextDefaults = DEFAULT_EMAIL_COPY[nextTone];
+      const nextOpening =
+        action.opening !== undefined
+          ? action.opening
+          : state.emailOpening === prevDefaults.opening
+          ? nextDefaults.opening
+          : state.emailOpening;
+      const nextClosing =
+        action.closing !== undefined
+          ? action.closing
+          : state.emailClosing === prevDefaults.closing
+          ? nextDefaults.closing
+          : state.emailClosing;
+      return {
+        ...state,
+        emailTone: nextTone,
+        emailOpening: nextOpening,
+        emailClosing: nextClosing,
+      };
     }
 
     default:

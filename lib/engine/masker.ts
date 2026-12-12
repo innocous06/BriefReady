@@ -1,4 +1,7 @@
 import type { OffsetReplacement } from "@/lib/types/brief";
+import { clampSurrogateRange, splitsSurrogate } from "@/lib/engine/verifier";
+
+export { splitsSurrogate };
 
 interface RawMatch {
   type: "EMAIL" | "PHONE" | "URL";
@@ -57,6 +60,7 @@ function collectRegexMatches(
     if (!cleaned) continue;
     const origStart = match.index;
     const origEnd = origStart + cleaned.length;
+    if (splitsSurrogate(input, origStart, origEnd)) continue;
     if (validateFn && !validateFn(cleaned, origStart)) continue;
     results.push({ type, original: cleaned, origStart, origEnd, priority });
   }
@@ -198,14 +202,19 @@ function mapSingleMaskedOffset(
 export function mapMaskedSpanToOriginal(
   maskedStart: number,
   maskedEnd: number,
-  replacements: readonly OffsetReplacement[]
+  replacements: readonly OffsetReplacement[],
+  originalText?: string
 ): { origStart: number; origEnd: number } {
   const origStart = mapSingleMaskedOffset(maskedStart, false, replacements);
-  const origEnd = mapSingleMaskedOffset(maskedEnd, true, replacements);
-  return {
+  const origEnd = Math.max(
     origStart,
-    origEnd: Math.max(origStart, origEnd),
-  };
+    mapSingleMaskedOffset(maskedEnd, true, replacements)
+  );
+  if (typeof originalText === "string") {
+    const safe = clampSurrogateRange(originalText, origStart, origEnd);
+    return { origStart: safe.start, origEnd: safe.end };
+  }
+  return { origStart, origEnd };
 }
 
 export function unmaskText(

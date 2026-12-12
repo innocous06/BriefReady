@@ -1,23 +1,31 @@
 import nlp from "compromise";
 import {
+  FIELD_IDS,
   type BriefAnalysis,
+  type FieldAudit,
   type FieldId,
 } from "@/lib/types/brief";
-import {
-  FALLBACK_KEYWORD_ROUTER,
-  findNegationMatches,
-} from "@/lib/rules/lexicons";
+import { FALLBACK_KEYWORD_ROUTER } from "@/lib/rules/lexicons";
+import { detectNonProjectInput } from "@/lib/engine/inputQuality";
 import { maskPII } from "@/lib/engine/masker";
 import { scanMaskedText } from "@/lib/engine/scanner";
-import { sliceContextClause } from "@/lib/engine/verifier";
+import {
+  sliceContextClause,
+  sliceContextClauseWithOffsets,
+} from "@/lib/engine/verifier";
 import {
   evaluateSafetyGuards,
+  findDirectionalNegationMatches,
   type SafetyGuardInputItem,
 } from "@/lib/engine/guards";
 import {
   buildPrioritizedQuestions,
   calculateReadiness,
 } from "@/lib/engine/readiness";
+import {
+  collectVerifiedOriginalRanges,
+  findUncoveredSentences,
+} from "@/lib/engine/uncovered";
 
 const CONTENT_DELIVERY_CUE_REGEX =
   /\b(?:copy|assets|content|screenshots|images)\b/i;
@@ -104,6 +112,29 @@ function isDeadlineStrictlyAnchored(
 
 export function runRuleOnlyFallback(originalText: string): BriefAnalysis {
   const { maskedText, replacements } = maskPII(originalText);
+
+  if (detectNonProjectInput(originalText).rejected) {
+    const emptyFields = FIELD_IDS.reduce((acc, fieldId) => {
+      acc[fieldId] = { fieldId, status: "missing", items: [] };
+      return acc;
+    }, {} as Record<FieldId, FieldAudit>);
+    const { readinessScore, weightedEarned, weightedTotal } =
+      calculateReadiness(emptyFields);
+    return {
+      mode: "fallback",
+      originalText,
+      maskedText,
+      replacements,
+      scanHints: [],
+      fields: emptyFields,
+      questions: buildPrioritizedQuestions(emptyFields),
+      readinessScore,
+      weightedEarned,
+      weightedTotal,
+      uncoveredSentences: [],
+    };
+  }
+
   const scanHints = scanMaskedText(maskedText);
 
   const candidates: SafetyGuardInputItem[] = [];
@@ -138,8 +169,17 @@ export function runRuleOnlyFallback(originalText: string): BriefAnalysis {
     anchored: boolean
   ) => {
     markFieldRangeCovered(fieldId, spanStart, spanEnd);
-    const clause = sliceContextClause(maskedText, spanStart, spanEnd);
-    const hasNegation = findNegationMatches(clause).length > 0;
+    const clauseSlice = sliceContextClauseWithOffsets(
+      maskedText,
+      spanStart,
+      spanEnd
+    );
+    const hasNegation =
+      findDirectionalNegationMatches(
+        clauseSlice.clause,
+        clauseSlice.relStart,
+        clauseSlice.relEnd
+      ).length > 0;
     candidates.push({
       fieldId,
       value,
@@ -158,6 +198,14 @@ export function runRuleOnlyFallback(originalText: string): BriefAnalysis {
         CONTENT_DELIVERY_CUE_REGEX.test(clause) &&
         !LAUNCH_DEADLINE_CUE_REGEX.test(clause)
       ) {
+        pushCandidate(
+          "content_provider",
+          hint.normalized ? `Assets due ${hint.text} (${hint.normalized})` : `Assets due ${hint.text}`,
+          hint.text,
+          hint.start,
+          hint.end,
+          false
+        );
         continue;
       }
       const anchored = isDeadlineStrictlyAnchored(
@@ -313,12 +361,21 @@ export function runRuleOnlyFallback(originalText: string): BriefAnalysis {
     maskedText,
     replacements,
     candidates,
-    { mode: "fallback", idPrefix: "fb", includeFallbackFlag: true }
+    {
+      mode: "fallback",
+      idPrefix: "fb",
+      includeFallbackFlag: true,
+      scanHints,
+    }
   );
 
   const { readinessScore, weightedEarned, weightedTotal } =
     calculateReadiness(fields);
   const questions = buildPrioritizedQuestions(fields);
+  const uncoveredSentences = findUncoveredSentences(
+    originalText,
+    collectVerifiedOriginalRanges(fields)
+  );
 
   return {
     mode: "fallback",
@@ -331,5 +388,6 @@ export function runRuleOnlyFallback(originalText: string): BriefAnalysis {
     readinessScore,
     weightedEarned,
     weightedTotal,
+    uncoveredSentences,
   };
 }

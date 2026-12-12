@@ -2,6 +2,7 @@ import {
   RawExtractionPayloadSchema,
   type BriefAnalysis,
 } from "@/lib/types/brief";
+import { detectNonProjectInput } from "@/lib/engine/inputQuality";
 import { runRuleOnlyFallback } from "@/lib/engine/fallback";
 import { maskPII } from "@/lib/engine/masker";
 import {
@@ -36,6 +37,12 @@ export async function analyzeRequest(
   if (originalText.length > MAX_REQUEST_CHARS) {
     throw new Error(
       `Client request exceeds the ${MAX_REQUEST_CHARS}-character limit.`
+    );
+  }
+  const inputQuality = detectNonProjectInput(originalText);
+  if (inputQuality.rejected) {
+    throw new Error(
+      inputQuality.reason ?? "Input does not look like a client project request."
     );
   }
   if (
