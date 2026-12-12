@@ -1,27 +1,138 @@
 "use client";
 
 import * as React from "react";
+import { AnimatePresence, motion } from "framer-motion";
 import {
+  AlertTriangle,
+  ArrowRight,
   Check,
   ChevronDown,
   ChevronUp,
   ClipboardPaste,
+  FileUp,
   Lock,
   Pencil,
   RotateCcw,
-  Sparkles,
   Trash2,
 } from "lucide-react";
+import { toast } from "sonner";
 import { SAMPLE_REQUESTS, type SampleRequest } from "@/lib/rules/samples";
 import { maskPII } from "@/lib/engine/masker";
+import { detectNonProjectInput } from "@/lib/engine/inputQuality";
 import {
   MAX_PRIOR_CONTEXT_CHARS,
   MAX_REQUEST_CHARS,
 } from "@/lib/engine/analyzeClient";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
-import { Card, CardContent } from "@/components/ui/card";
+
+const EASE_OUT = [0.22, 1, 0.36, 1] as const;
+
+interface RequestInputCollapsedBarProps {
+  value: string;
+  priorContext: string;
+  isLoading: boolean;
+  onEdit: () => void;
+  onClear: () => void;
+  onInspectMasked?: () => void;
+}
+
+export function RequestInputCollapsedBar({
+  value,
+  priorContext,
+  isLoading,
+  onEdit,
+  onClear,
+  onInspectMasked,
+}: RequestInputCollapsedBarProps) {
+  const [confirmClear, setConfirmClear] = React.useState(false);
+
+  React.useEffect(() => {
+    if (!confirmClear) return;
+    const t = window.setTimeout(() => setConfirmClear(false), 3000);
+    return () => window.clearTimeout(t);
+  }, [confirmClear]);
+
+  const maskSummary = React.useMemo(
+    () => summarizeMaskCounts(value, priorContext),
+    [value, priorContext]
+  );
+  const charCount = value.length;
+  const hasPriorContent = priorContext.trim().length > 0;
+  const canInspectMasked = maskSummary.total > 0 && Boolean(onInspectMasked);
+
+  const handleClearClick = () => {
+    if (!confirmClear) {
+      setConfirmClear(true);
+      return;
+    }
+    setConfirmClear(false);
+    onClear();
+  };
+
+  return (
+    <div className="no-print flex flex-col gap-2 rounded-2xl border border-border bg-card px-4 py-2.5 sm:flex-row sm:items-center sm:justify-between">
+      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2.5 gap-y-1 sm:flex-nowrap">
+        <span className="min-w-0 truncate font-sans text-[13px] font-medium text-foreground">
+          &quot;{makeSnippet(value)}&quot;
+        </span>
+        <span className="shrink-0 whitespace-nowrap font-mono text-[11px] text-muted-foreground">
+          {charCount.toLocaleString()} chars
+        </span>
+        {canInspectMasked ? (
+          <button
+            type="button"
+            onClick={onInspectMasked}
+            title="Open and highlight Inspect Masked Payload"
+            className="tactile-press inline-flex shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-full border border-[#2B7A58]/25 bg-[#2B7A58]/10 px-2 py-0.5 font-mono text-[10px] font-medium text-[#2B7A58] transition-colors hover:bg-[#2B7A58]/16 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring dark:border-[#59C39F]/30 dark:bg-[#59C39F]/14 dark:text-[#59C39F] dark:hover:bg-[#59C39F]/22"
+          >
+            <Lock className="size-2.5 shrink-0" />
+            <span>{maskSummary.compact}</span>
+          </button>
+        ) : (
+          <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-[#2B7A58]/20 bg-[#2B7A58]/8 px-2 py-0.5 font-mono text-[10px] font-medium text-[#2B7A58] dark:border-[#59C39F]/25 dark:bg-[#59C39F]/12 dark:text-[#59C39F]">
+            <Lock className="size-2.5 shrink-0" />
+            <span>{maskSummary.compact}</span>
+          </span>
+        )}
+        {hasPriorContent ? (
+          <span className="shrink-0 whitespace-nowrap font-mono text-[10px] text-muted-foreground">
+            / Prior context
+          </span>
+        ) : null}
+      </div>
+
+      <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          disabled={isLoading}
+          onClick={onEdit}
+          className="tactile-press h-7 gap-1.5 rounded-full border-border bg-card px-3 text-[11px] font-medium shadow-none hover:bg-secondary"
+        >
+          <Pencil className="size-3" />
+          Edit Request
+        </Button>
+        <Button
+          type="button"
+          variant={confirmClear ? "outline" : "ghost"}
+          size="sm"
+          disabled={isLoading}
+          onClick={handleClearClick}
+          className={`tactile-press h-7 gap-1.5 rounded-full px-2.5 text-[11px] ${
+            confirmClear
+              ? "border-[#B43C3C]/45 bg-[#B43C3C]/10 font-semibold text-[#A43232] dark:border-[#DF7C7F]/45 dark:bg-[#DF7C7F]/16 dark:text-[#DF7C7F]"
+              : "text-muted-foreground hover:text-foreground"
+          }`}
+        >
+          <Trash2 className="size-3" />
+          {confirmClear ? "Confirm clear?" : "New / Clear"}
+        </Button>
+      </div>
+    </div>
+  );
+}
 
 interface RequestInputProps {
   value: string;
@@ -34,20 +145,26 @@ interface RequestInputProps {
   isLoading: boolean;
   errorMessage?: string | null;
   hasAnalysis: boolean;
-  isExpanded: boolean;
-  onExpandedChange: (next: boolean) => void;
+  onCollapse?: () => void;
+  onInspectMasked?: () => void;
+  projectType?: string | null;
 }
 
-function summarizeMaskCounts(input: string, priorContext: string): {
+function summarizeMaskCounts(
+  input: string,
+  priorContext: string
+): {
   full: string;
   compact: string;
+  total: number;
 } {
   const hasInput = Boolean(input.trim());
   const hasPrior = Boolean(priorContext.trim());
   if (!hasInput && !hasPrior) {
     return {
-      full: "Local PII Mask Ready: emails, phone numbers, and URLs are replaced before any API call",
+      full: "Local PII mask ready: scans emails, phones, URLs",
       compact: "0 PII",
+      total: 0,
     };
   }
 
@@ -66,8 +183,9 @@ function summarizeMaskCounts(input: string, priorContext: string): {
   const total = counts.EMAIL + counts.PHONE + counts.URL;
   if (total === 0) {
     return {
-      full: "Local PII Mask Ready: no email, phone, or URL detected",
+      full: "Local PII mask ready: 0 emails, phones, or URLs",
       compact: "0 PII",
+      total: 0,
     };
   }
 
@@ -82,12 +200,13 @@ function summarizeMaskCounts(input: string, priorContext: string): {
     parts.push(`${counts.URL} URL${counts.URL > 1 ? "s" : ""}`);
   }
   return {
-    full: `Local PII Mask Ready: ${parts.join(", ")} will be replaced before AI analysis`,
+    full: `Local PII mask ready: ${parts.join(", ")}`,
     compact: `${total} PII masked`,
+    total,
   };
 }
 
-function makeSnippet(text: string, maxLen = 80): string {
+function makeSnippet(text: string, maxLen = 72): string {
   const normalized = text.trim().replace(/\s+/g, " ");
   if (normalized.length <= maxLen) return normalized;
   return `${normalized.slice(0, maxLen - 3)}...`;
@@ -104,13 +223,42 @@ export function RequestInput({
   isLoading,
   errorMessage,
   hasAnalysis,
-  isExpanded,
-  onExpandedChange,
+  onCollapse,
+  onInspectMasked,
+  projectType,
 }: RequestInputProps) {
   const [showPriorContext, setShowPriorContext] = React.useState(false);
   const [pasteStatus, setPasteStatus] = React.useState<
     "idle" | "pasted" | "denied" | "empty"
   >("idle");
+  const [confirmClear, setConfirmClear] = React.useState(false);
+  const [isDragActive, setIsDragActive] = React.useState(false);
+  const [inlineNotice, setInlineNotice] = React.useState<string | null>(null);
+  const fileInputRef = React.useRef<HTMLInputElement>(null);
+
+  React.useEffect(() => {
+    if (!confirmClear) return;
+    const t = window.setTimeout(() => setConfirmClear(false), 3000);
+    return () => window.clearTimeout(t);
+  }, [confirmClear]);
+
+  const applyNewText = (next: string, fileLabel?: string) => {
+    onChange(next);
+    const warnings: string[] = [];
+    if (next.length > MAX_REQUEST_CHARS) {
+      const overBy = next.length - MAX_REQUEST_CHARS;
+      warnings.push(
+        `${fileLabel ? `${fileLabel} has ` : "Input has "}${next.length.toLocaleString()} characters (limit: ${MAX_REQUEST_CHARS.toLocaleString()}). Trim ${overBy.toLocaleString()} characters before analyzing -- nothing was truncated.`
+      );
+    }
+    if (next.trim()) {
+      const quality = detectNonProjectInput(next);
+      if (quality.rejected && quality.reason) {
+        warnings.push(quality.reason);
+      }
+    }
+    setInlineNotice(warnings.length > 0 ? warnings.join(" ") : null);
+  };
 
   const handlePasteFromClipboard = async () => {
     if (!navigator.clipboard?.readText) {
@@ -125,12 +273,45 @@ export function RequestInput({
         setTimeout(() => setPasteStatus("idle"), 1800);
         return;
       }
-      onChange(clipText.slice(0, MAX_REQUEST_CHARS));
+      applyNewText(clipText);
       setPasteStatus("pasted");
+      toast.success("Pasted from clipboard");
       setTimeout(() => setPasteStatus("idle"), 1800);
     } catch {
       setPasteStatus("denied");
       setTimeout(() => setPasteStatus("idle"), 2000);
+    }
+  };
+
+  const handleFileLoad = async (file: File) => {
+    const lowerName = file.name.toLowerCase();
+    const isTextOrMd =
+      lowerName.endsWith(".txt") ||
+      lowerName.endsWith(".md") ||
+      file.type === "text/plain" ||
+      file.type === "text/markdown";
+    if (!isTextOrMd) {
+      setInlineNotice(
+        `Unsupported file "${file.name}". Drop or choose a .txt or .md file.`
+      );
+      return;
+    }
+
+    try {
+      const content = await file.text();
+      if (!content.trim()) {
+        setInlineNotice(`File "${file.name}" is empty.`);
+        return;
+      }
+      applyNewText(content, file.name);
+      const maskCheck = summarizeMaskCounts(content, priorContext);
+      toast.success(
+        maskCheck.total > 0
+          ? `Loaded ${file.name} (${maskCheck.compact})`
+          : `Loaded ${file.name}`
+      );
+    } catch {
+      setInlineNotice(`Could not read "${file.name}".`);
     }
   };
 
@@ -145,125 +326,166 @@ export function RequestInput({
   const hasPriorContent = priorContext.trim().length > 0;
 
   const handleSampleClick = (sample: SampleRequest) => {
+    setInlineNotice(null);
+    setConfirmClear(false);
     onChange(sample.text);
     onAnalyze(sample.text);
   };
 
-  if (hasAnalysis && !isExpanded) {
-    return (
-      <Card className="border border-border bg-card shadow-none">
-        <CardContent className="flex flex-col gap-2.5 p-3 sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
-            <span className="max-w-full truncate text-xs font-medium text-foreground">
-              &quot;{makeSnippet(value)}&quot;
-            </span>
-            <Badge variant="outline" className="font-mono text-[10px]">
-              {charCount.toLocaleString()} chars
-            </Badge>
-            <span className="inline-flex shrink-0 items-center gap-1 rounded border border-border bg-muted/60 px-2 py-0.5 text-[11px] text-foreground">
-              <Lock className="size-3 shrink-0 text-muted-foreground" />
-              <span>{maskSummary.compact}</span>
-            </span>
-            {hasPriorContent ? (
-              <Badge variant="outline" className="text-[10px]">
-                Prior context attached
-              </Badge>
-            ) : null}
-          </div>
+  const handleAnalyzeSubmit = () => {
+    const quality = detectNonProjectInput(value);
+    if (quality.rejected) {
+      setInlineNotice(
+        quality.reason ?? "Enter a valid project request before analyzing."
+      );
+      return;
+    }
+    if (isOverLimit) {
+      setInlineNotice(
+        `Input exceeds ${MAX_REQUEST_CHARS.toLocaleString()} characters. Shorten the request above before analyzing.`
+      );
+      return;
+    }
+    setInlineNotice(null);
+    onAnalyze();
+  };
 
-          <div className="flex shrink-0 flex-wrap items-center gap-2">
+  const handleClearClick = () => {
+    if (!confirmClear) {
+      setConfirmClear(true);
+      return;
+    }
+    setConfirmClear(false);
+    setInlineNotice(null);
+    onClear();
+  };
+
+  return (
+    <div
+      onDragOver={(e) => {
+        e.preventDefault();
+        setIsDragActive(true);
+      }}
+      onDragLeave={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+          setIsDragActive(false);
+        }
+      }}
+      onDrop={(e) => {
+        e.preventDefault();
+        setIsDragActive(false);
+        const file = e.dataTransfer.files?.[0];
+        if (file) {
+          void handleFileLoad(file);
+        }
+      }}
+      className={`no-print paper-card flex flex-col gap-3.5 rounded-2xl p-5 transition-colors sm:p-6 ${
+        isDragActive ? "ring-2 ring-brand border-brand" : ""
+      }`}
+    >
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept=".txt,.md,text/plain,text/markdown"
+        className="sr-only"
+        onChange={(e) => {
+          const file = e.target.files?.[0];
+          if (file) {
+            void handleFileLoad(file);
+          }
+          e.currentTarget.value = "";
+        }}
+      />
+
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="mr-1 font-mono text-[10px] font-semibold tracking-wider text-muted-foreground uppercase">
+            Preloaded samples:
+          </span>
+          {SAMPLE_REQUESTS.map((sample, idx) => (
             <Button
+              key={sample.id}
               type="button"
               variant="outline"
               size="sm"
               disabled={isLoading}
-              onClick={() => onExpandedChange(true)}
-              className="h-7 gap-1.5 text-xs"
+              onClick={() => handleSampleClick(sample)}
+              title={sample.description}
+              className="tactile-press h-7 rounded-full border-border bg-secondary/50 px-3 text-[11px] font-medium text-foreground shadow-none hover:bg-secondary"
             >
-              <Pencil className="size-3" />
-              Edit Request
+              Sample {idx + 1}:{" "}
+              {sample.id === "R11"
+                ? "Vague (R11)"
+                : sample.id === "R09"
+                ? "Realistic + Traps (R09)"
+                : "Detailed (R04)"}
             </Button>
+          ))}
+          {projectType ? (
+            <span className="ml-1 inline-flex items-center rounded-full border border-border bg-secondary px-2.5 py-0.5 font-mono text-[10px] text-foreground">
+              Track: {projectType}
+            </span>
+          ) : null}
+        </div>
+
+        <div className="flex items-center gap-2">
+          <span
+            className={`font-mono text-[11px] tabular-nums ${
+              charCount > MAX_REQUEST_CHARS
+                ? "font-semibold text-destructive"
+                : "text-muted-foreground"
+            }`}
+          >
+            {charCount.toLocaleString()} / {MAX_REQUEST_CHARS.toLocaleString()}
+          </span>
+          {hasAnalysis && onCollapse ? (
             <Button
               type="button"
               variant="ghost"
               size="sm"
-              disabled={isLoading}
-              onClick={onClear}
-              className="h-7 gap-1.5 text-xs"
+              onClick={onCollapse}
+              className="tactile-press h-7 gap-1 rounded-full px-2.5 text-xs text-muted-foreground hover:text-foreground"
             >
-              <Trash2 className="size-3" />
-              New / Clear
+              <ChevronUp className="size-3.5" />
+              Collapse
             </Button>
-          </div>
-        </CardContent>
-      </Card>
-    );
-  }
-
-  return (
-    <Card className="border border-border bg-card shadow-none">
-      <CardContent className="flex flex-col gap-3 p-4">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="text-xs font-medium text-muted-foreground">
-              Preloaded samples:
-            </span>
-            {SAMPLE_REQUESTS.map((sample, idx) => (
-              <Button
-                key={sample.id}
-                type="button"
-                variant="outline"
-                size="sm"
-                disabled={isLoading}
-                onClick={() => handleSampleClick(sample)}
-                title={sample.description}
-                className="h-7 text-xs"
-              >
-                Sample {idx + 1}:{" "}
-                {sample.id === "R11"
-                  ? "Vague (R11)"
-                  : sample.id === "R09"
-                  ? "Realistic + Traps (R09)"
-                  : "Detailed (R04)"}
-              </Button>
-            ))}
-          </div>
-
-          <div className="flex items-center gap-2">
-            <span
-              className={`font-mono text-xs ${
-                charCount > MAX_REQUEST_CHARS
-                  ? "font-semibold text-destructive"
-                  : "text-muted-foreground"
-              }`}
-            >
-              {charCount.toLocaleString()} / {MAX_REQUEST_CHARS.toLocaleString()}
-            </span>
-            {hasAnalysis ? (
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                onClick={() => onExpandedChange(false)}
-                className="h-7 gap-1 px-2 text-xs"
-              >
-                <ChevronUp className="size-3.5" />
-                Collapse
-              </Button>
-            ) : null}
-          </div>
+          ) : null}
         </div>
+      </div>
 
-        <div className="relative">
-          <Textarea
-            value={value}
-            onChange={(e) => onChange(e.target.value)}
-            maxLength={MAX_REQUEST_CHARS}
-            rows={5}
-            placeholder="Paste a single-speaker client email, WhatsApp message, or DM here (up to 5,000 characters)..."
-            aria-label="Client project request"
-            className="min-h-[124px] resize-y pb-10 font-sans text-sm leading-relaxed"
-          />
+      <div className="relative">
+        <Textarea
+          value={value}
+          onChange={(e) => {
+            const next = e.target.value;
+            onChange(next);
+            if (inlineNotice) {
+              const withinLimit = next.length <= MAX_REQUEST_CHARS;
+              const quality = next.trim()
+                ? detectNonProjectInput(next)
+                : { rejected: false };
+              if (withinLimit && !quality.rejected) {
+                setInlineNotice(null);
+              }
+            }
+          }}
+          rows={5}
+          placeholder="Paste or drop a .txt/.md single-speaker client email, WhatsApp message, or DM here (up to 5,000 characters)..."
+          aria-label="Client project request"
+          className="min-h-[136px] resize-y rounded-xl border-border bg-background/55 px-4 py-3 pb-12 font-sans text-[15px] leading-relaxed text-foreground placeholder:font-sans placeholder:text-sm placeholder:text-muted-foreground/80 focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/20"
+        />
+        <div className="absolute right-2.5 bottom-2.5 flex flex-wrap items-center gap-1.5">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={isLoading}
+            onClick={() => fileInputRef.current?.click()}
+            className="tactile-press h-7 gap-1.5 rounded-full border-border bg-card/95 px-3 text-[11px] font-medium shadow-2xs hover:bg-secondary"
+          >
+            <FileUp className="size-3 text-muted-foreground" />
+            Import .txt / .md
+          </Button>
           <Button
             type="button"
             variant="outline"
@@ -271,16 +493,16 @@ export function RequestInput({
             disabled={isLoading}
             onClick={() => void handlePasteFromClipboard()}
             aria-label="Paste from clipboard"
-            className="absolute right-2.5 bottom-2.5 h-7 gap-1.5 bg-background/95 px-2.5 text-xs"
+            className="tactile-press h-7 gap-1.5 rounded-full border-border bg-card/95 px-3 text-[11px] font-medium shadow-2xs hover:bg-secondary"
           >
             {pasteStatus === "pasted" ? (
               <>
-                <Check className="size-3.5" />
+                <Check className="size-3 text-[#2B7A58] dark:text-[#59C39F]" />
                 Pasted!
               </>
             ) : (
               <>
-                <ClipboardPaste className="size-3.5" />
+                <ClipboardPaste className="size-3 text-muted-foreground" />
                 {pasteStatus === "denied"
                   ? "Clipboard blocked (use Ctrl+V)"
                   : pasteStatus === "empty"
@@ -290,132 +512,184 @@ export function RequestInput({
             )}
           </Button>
         </div>
+      </div>
 
-        <div className="flex flex-col gap-2">
-          <button
-            type="button"
-            onClick={() => setShowPriorContext((prev) => !prev)}
-            className="inline-flex w-fit items-center gap-1 text-xs font-medium text-muted-foreground hover:text-foreground"
-          >
-            {showPriorContext ? (
-              <>
-                <ChevronUp className="size-3.5" />
-                Hide prior chat / call context
-              </>
-            ) : (
-              <>
-                <ChevronDown className="size-3.5" />
-                + Add prior chat / call context (optional)
-                {hasPriorContent ? " (attached)" : ""}
-              </>
-            )}
-          </button>
+      {inlineNotice ? (
+        <div
+          role="status"
+          className="flex items-start gap-2 rounded-xl border border-[#9E6118]/35 bg-[#F4E9D8]/70 px-3.5 py-2.5 text-xs text-[#73430B] dark:border-[#E0A055]/35 dark:bg-[#E0A055]/14 dark:text-[#E9BE82]"
+        >
+          <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
+          <span>{inlineNotice}</span>
+        </div>
+      ) : null}
 
+      <div className="flex flex-col gap-2">
+        <button
+          type="button"
+          onClick={() => setShowPriorContext((prev) => !prev)}
+          className="inline-flex w-fit items-center gap-1 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
+        >
           {showPriorContext ? (
-            <div className="flex flex-col gap-1.5 rounded-md border border-border bg-muted/35 p-3">
-              <div className="flex items-center justify-between gap-2">
-                <label
-                  htmlFor="prior-context-textarea"
-                  className="text-xs font-medium text-foreground"
-                >
-                  Prior chat / call context (read-only background)
-                </label>
-                <span
-                  className={`font-mono text-[11px] ${
-                    priorCharCount > MAX_PRIOR_CONTEXT_CHARS
-                      ? "font-semibold text-destructive"
-                      : "text-muted-foreground"
-                  }`}
-                >
-                  {priorCharCount.toLocaleString()} /{" "}
-                  {MAX_PRIOR_CONTEXT_CHARS.toLocaleString()}
-                </span>
+            <>
+              <ChevronUp className="size-3.5" />
+              Hide prior chat / call context
+            </>
+          ) : (
+            <>
+              <ChevronDown className="size-3.5" />
+              + Add prior chat / call context (optional)
+              {hasPriorContent ? " (attached)" : ""}
+            </>
+          )}
+        </button>
+
+        <AnimatePresence initial={false}>
+          {showPriorContext ? (
+            <motion.div
+              initial={{ opacity: 0, height: 0 }}
+              animate={{ opacity: 1, height: "auto" }}
+              exit={{ opacity: 0, height: 0 }}
+              transition={{ duration: 0.2, ease: EASE_OUT }}
+              className="overflow-hidden"
+            >
+              <div className="flex flex-col gap-1.5 rounded-xl border border-border bg-secondary/50 p-3.5">
+                <div className="flex items-center justify-between gap-2">
+                  <label
+                    htmlFor="prior-context-textarea"
+                    className="text-xs font-medium text-foreground"
+                  >
+                    Prior chat / call context (read-only background)
+                  </label>
+                  <span
+                    className={`font-mono text-[11px] tabular-nums ${
+                      priorCharCount > MAX_PRIOR_CONTEXT_CHARS
+                        ? "font-semibold text-destructive"
+                        : "text-muted-foreground"
+                    }`}
+                  >
+                    {priorCharCount.toLocaleString()} /{" "}
+                    {MAX_PRIOR_CONTEXT_CHARS.toLocaleString()}
+                  </span>
+                </div>
+                <Textarea
+                  id="prior-context-textarea"
+                  value={priorContext}
+                  onChange={(e) => onPriorContextChange(e.target.value)}
+                  maxLength={MAX_PRIOR_CONTEXT_CHARS}
+                  rows={3}
+                  placeholder="Optional notes from earlier calls or messages..."
+                  className="min-h-[76px] resize-y rounded-lg border-border bg-card font-sans text-xs leading-relaxed"
+                />
+                <p className="text-[11px] text-muted-foreground">
+                  Background notes from earlier chats. Masked locally before
+                  sending; used only to sharpen follow-up questions and never
+                  turned into confirmed client quotes.
+                </p>
               </div>
-              <Textarea
-                id="prior-context-textarea"
-                value={priorContext}
-                onChange={(e) => onPriorContextChange(e.target.value)}
-                maxLength={MAX_PRIOR_CONTEXT_CHARS}
-                rows={3}
-                placeholder="Optional notes from earlier calls or messages..."
-                className="min-h-[76px] resize-y bg-background font-sans text-xs leading-relaxed"
-              />
-              <p className="text-[11px] text-muted-foreground">
-                Background notes from earlier chats. Masked locally before
-                sending; used only to sharpen follow-up questions and never
-                turned into confirmed client quotes.
-              </p>
-            </div>
+            </motion.div>
           ) : null}
-        </div>
+        </AnimatePresence>
+      </div>
 
-        <div className="flex flex-col gap-2 lg:flex-row lg:items-center lg:justify-between">
-          <div className="flex flex-col gap-1">
-            <div className="inline-flex w-fit max-w-full items-center gap-1.5 rounded border border-border bg-muted/60 px-2.5 py-1 text-xs text-foreground">
-              <Lock className="size-3.5 shrink-0 text-muted-foreground" />
-              <span className="break-words">{maskSummary.full}</span>
+      {/* Separated PII Mask pill and primary action bar */}
+      <div className="flex flex-col gap-3 border-t border-border/80 pt-3.5 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
+        <div className="min-w-0">
+          {hasAnalysis && maskSummary.total > 0 && onInspectMasked ? (
+            <button
+              type="button"
+              onClick={onInspectMasked}
+              title="Scroll to Inspect Masked Payload"
+              className="tactile-press inline-flex max-w-full cursor-pointer items-center gap-1.5 rounded-full border border-[#2B7A58]/30 bg-[#2B7A58]/10 px-3 py-1 text-left text-[11px] font-medium text-foreground transition-colors hover:bg-[#2B7A58]/16 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring dark:border-[#59C39F]/35 dark:bg-[#59C39F]/14 dark:hover:bg-[#59C39F]/22"
+            >
+              <Lock className="size-3 shrink-0 text-[#2B7A58] dark:text-[#59C39F]" />
+              <span className="truncate whitespace-nowrap">
+                {maskSummary.full}
+              </span>
+            </button>
+          ) : (
+            <div className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-[#2B7A58]/20 bg-[#2B7A58]/6 px-3 py-1 text-[11px] font-medium text-foreground dark:border-[#59C39F]/25 dark:bg-[#59C39F]/10">
+              <Lock className="size-3 shrink-0 text-[#2B7A58] dark:text-[#59C39F]" />
+              <span className="truncate whitespace-nowrap">
+                {maskSummary.full}
+              </span>
             </div>
-            <p className="text-xs text-muted-foreground">
-              Single-speaker English client messages only. Uses{" "}
-              <span className="font-mono">gemini-3.5-flash-lite</span> (Google
-              AI Studio Free API tier for Round 2 demo; store: false). Free-tier
-              prompts may be used by Google to improve products; BriefReady masks
-              emails, phones, and URLs locally before sending, stores nothing on
-              its own servers, and provides the Rule-Only Fallback Mode toggle
-              for 100% local processing of sensitive chats (production
-              deployments use Paid tier).
-            </p>
-          </div>
-
-          <div className="flex shrink-0 flex-wrap items-center gap-2">
-            {hasAnalysis ? (
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                onClick={onResetDraft}
-                disabled={isLoading}
-                className="gap-1.5 text-xs"
-              >
-                <RotateCcw className="size-3.5" />
-                Reset Draft
-              </Button>
-            ) : null}
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={onClear}
-              disabled={
-                isLoading || (!value && !hasPriorContent && !hasAnalysis)
-              }
-              className="gap-1.5"
-            >
-              <Trash2 className="size-3.5" />
-              Clear
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              onClick={() => onAnalyze()}
-              disabled={isLoading || !value.trim() || isOverLimit}
-              className="gap-1.5"
-            >
-              <Sparkles className="size-3.5" />
-              {isLoading ? "Analyzing..." : "Analyze Request"}
-            </Button>
-          </div>
+          )}
         </div>
 
-        {errorMessage ? (
-          <div
-            role="alert"
-            className="rounded-md border border-red-700/40 bg-red-500/12 px-3 py-2 text-xs text-red-900 dark:border-red-400/45 dark:bg-red-500/15 dark:text-red-200"
+        <div className="flex shrink-0 flex-wrap items-center gap-2">
+          {hasAnalysis ? (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={() => {
+                setConfirmClear(false);
+                setInlineNotice(null);
+                onResetDraft();
+              }}
+              disabled={isLoading}
+              className="tactile-press h-8 gap-1.5 rounded-full px-3 text-xs text-muted-foreground hover:text-foreground"
+            >
+              <RotateCcw className="size-3.5" />
+              Reset Draft
+            </Button>
+          ) : null}
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={handleClearClick}
+            disabled={
+              isLoading || (!value && !hasPriorContent && !hasAnalysis)
+            }
+            className={`tactile-press h-8 gap-1.5 rounded-full px-3.5 text-xs shadow-none ${
+              confirmClear
+                ? "border-[#B43C3C]/45 bg-[#B43C3C]/10 font-semibold text-[#A43232] hover:bg-[#B43C3C]/16 dark:border-[#DF7C7F]/45 dark:bg-[#DF7C7F]/16 dark:text-[#DF7C7F]"
+                : "border-border bg-card hover:bg-secondary"
+            }`}
           >
-            {errorMessage}
-          </div>
-        ) : null}
-      </CardContent>
-    </Card>
+            <Trash2 className="size-3.5" />
+            {confirmClear ? "Confirm clear?" : "Clear"}
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            onClick={handleAnalyzeSubmit}
+            disabled={isLoading || !value.trim() || isOverLimit}
+            className="tactile-press h-8 gap-1.5 rounded-full bg-brand px-4 text-xs font-semibold text-brand-foreground shadow-xs hover:brightness-110"
+          >
+            <ArrowRight
+              className={`size-3.5 transition-transform duration-200 ${
+                isLoading ? "translate-x-0.5" : ""
+              }`}
+            />
+            {isLoading ? "Analyzing..." : "Analyze Request"}
+          </Button>
+        </div>
+      </div>
+
+      {/* Separated disclosure note row */}
+      <p className="border-t border-border/60 pt-2.5 text-[11px] leading-relaxed text-muted-foreground">
+        Single-speaker English client messages only. Uses{" "}
+        <span className="font-mono text-foreground/80">
+          gemini-3.5-flash-lite
+        </span>{" "}
+        (Google AI Studio Free API tier for Round 2 demo; store: false).
+        Free-tier prompts may be used by Google to improve products; BriefReady
+        masks emails, phones, and URLs locally before sending, stores nothing on
+        its own servers, and provides the Offline fallback toggle for 100% local
+        processing of sensitive chats (production deployments use Paid tier).
+      </p>
+
+      {errorMessage ? (
+        <div
+          role="alert"
+          className="rounded-xl border border-[#B43C3C]/35 bg-[#B43C3C]/8 px-3.5 py-2.5 text-xs text-[#9C2F2F] dark:border-[#DF7C7F]/35 dark:bg-[#DF7C7F]/12 dark:text-[#F4B4B6]"
+        >
+          {errorMessage}
+        </div>
+      ) : null}
+    </div>
   );
 }

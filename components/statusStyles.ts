@@ -6,57 +6,75 @@ export interface StatusDisplay {
   dotClass: string;
   badgeClass: string;
   underlineClass: string;
+  activeHighlightClass: string;
 }
 
 export const STATUS_DISPLAY: Record<ItemStatus, StatusDisplay> = {
   confirmed: {
     label: "Confirmed",
-    dotClass: "bg-emerald-600 dark:bg-emerald-400",
-    badgeClass: "border-border bg-background text-foreground",
+    dotClass: "bg-[#2B7A58] dark:bg-[#59C39F]",
+    badgeClass:
+      "border-[#2B7A58]/25 bg-[#2B7A58]/8 text-[#2B7A58] dark:border-[#59C39F]/30 dark:bg-[#59C39F]/14 dark:text-[#59C39F]",
     underlineClass:
-      "underline decoration-2 decoration-emerald-700 underline-offset-4 bg-emerald-500/10 hover:bg-emerald-500/20 dark:decoration-emerald-400 dark:bg-emerald-500/15 dark:hover:bg-emerald-500/28 dark:text-emerald-100",
+      "underline decoration-[2px] decoration-[#2B7A58] underline-offset-[5px] hover:bg-[#2B7A58]/10 dark:decoration-[#59C39F] dark:hover:bg-[#59C39F]/16",
+    activeHighlightClass:
+      "bg-[#E3F2EA] ring-1 ring-[#2B7A58]/35 dark:bg-[#59C39F]/20 dark:ring-[#59C39F]/40",
   },
   unclear: {
     label: "Unclear",
-    dotClass: "bg-amber-600 dark:bg-amber-400",
-    badgeClass: "border-border bg-background text-foreground",
+    dotClass: "bg-[#9E6118] dark:bg-[#E0A055]",
+    badgeClass:
+      "border-[#9E6118]/25 bg-[#F4E9D8] text-[#8F5512] dark:border-[#E0A055]/30 dark:bg-[#E0A055]/16 dark:text-[#E0A055]",
     underlineClass:
-      "underline decoration-2 decoration-amber-600 underline-offset-4 bg-amber-500/12 hover:bg-amber-500/22 dark:decoration-amber-400 dark:bg-amber-500/18 dark:hover:bg-amber-500/30 dark:text-amber-100",
+      "underline decoration-wavy decoration-[1.5px] decoration-[#9E6118] underline-offset-[5px] hover:bg-[#F4E9D8]/85 dark:decoration-[#E0A055] dark:hover:bg-[#E0A055]/18",
+    activeHighlightClass:
+      "bg-[#F3E5D0] ring-1 ring-[#9E6118]/30 dark:bg-[#E0A055]/22 dark:ring-[#E0A055]/40",
   },
   detected_needs_review: {
     label: "Needs review",
-    dotClass: "bg-amber-600 dark:bg-amber-400",
-    badgeClass: "border-border bg-background text-foreground",
+    dotClass: "bg-[#9E6118] dark:bg-[#E0A055]",
+    badgeClass:
+      "border-[#9E6118]/25 bg-[#F4E9D8] text-[#8F5512] dark:border-[#E0A055]/30 dark:bg-[#E0A055]/16 dark:text-[#E0A055]",
     underlineClass:
-      "underline decoration-2 decoration-amber-600 underline-offset-4 bg-amber-500/12 hover:bg-amber-500/22 dark:decoration-amber-400 dark:bg-amber-500/18 dark:hover:bg-amber-500/30 dark:text-amber-100",
+      "underline decoration-wavy decoration-[1.5px] decoration-[#9E6118] underline-offset-[5px] hover:bg-[#F4E9D8]/85 dark:decoration-[#E0A055] dark:hover:bg-[#E0A055]/18",
+    activeHighlightClass:
+      "bg-[#F3E5D0] ring-1 ring-[#9E6118]/30 dark:bg-[#E0A055]/22 dark:ring-[#E0A055]/40",
   },
   contradiction: {
     label: "Contradiction",
-    dotClass: "bg-red-600 dark:bg-red-400",
-    badgeClass: "border-red-700/45 bg-background text-red-900 dark:border-red-400/45 dark:text-red-200",
+    dotClass: "bg-[#B43C3C] dark:bg-[#DF7C7F]",
+    badgeClass:
+      "border-[#B43C3C]/30 bg-[#F9E7E7] text-[#A43232] dark:border-[#DF7C7F]/35 dark:bg-[#DF7C7F]/16 dark:text-[#DF7C7F]",
     underlineClass:
-      "underline decoration-wavy decoration-2 decoration-red-600 underline-offset-4 bg-red-500/12 hover:bg-red-500/22 dark:decoration-red-400 dark:bg-red-500/20 dark:hover:bg-red-500/32 dark:text-red-100",
+      "underline decoration-wavy decoration-[2px] decoration-[#B43C3C] underline-offset-[5px] bg-[#B43C3C]/8 hover:bg-[#B43C3C]/16 dark:decoration-[#DF7C7F] dark:bg-[#DF7C7F]/14 dark:hover:bg-[#DF7C7F]/24",
+    activeHighlightClass:
+      "bg-[#F9E5E5] ring-1 ring-[#B43C3C]/35 dark:bg-[#DF7C7F]/24 dark:ring-[#DF7C7F]/45",
   },
   missing: {
     label: "To be confirmed",
-    dotClass: "bg-zinc-400 dark:bg-zinc-500",
-    badgeClass: "border-border bg-background text-muted-foreground",
+    dotClass: "bg-[#A84B4B]/75 dark:bg-[#DF7C7F]/75",
+    badgeClass: "border-border bg-secondary text-muted-foreground",
     underlineClass: "",
+    activeHighlightClass: "",
   },
   na: {
     label: "N/A",
-    dotClass: "bg-zinc-400 dark:bg-zinc-600",
-    badgeClass: "border-border bg-muted/50 text-muted-foreground",
+    dotClass: "bg-muted-foreground/55",
+    badgeClass: "border-border bg-muted/45 text-muted-foreground",
     underlineClass: "",
+    activeHighlightClass: "",
   },
 };
 
 export const OUT_OF_SCOPE_DISPLAY: StatusDisplay = {
   label: "Out of Scope",
-  dotClass: "bg-teal-700 dark:bg-teal-400",
-  badgeClass: "border-border bg-background text-foreground",
+  dotClass: "bg-[#21766B] dark:bg-[#52BFA9]",
+  badgeClass:
+    "border-[#21766B]/25 bg-[#21766B]/8 text-[#21766B] dark:border-[#52BFA9]/30 dark:bg-[#52BFA9]/14 dark:text-[#52BFA9]",
   underlineClass:
-    "underline decoration-dashed decoration-2 decoration-teal-700 underline-offset-4 bg-teal-500/10 hover:bg-teal-500/20 dark:decoration-teal-400 dark:bg-teal-500/15 dark:hover:bg-teal-500/28 dark:text-teal-100",
+    "underline decoration-dashed decoration-[2px] decoration-[#21766B] underline-offset-[5px] hover:bg-[#21766B]/10 dark:decoration-[#52BFA9] dark:hover:bg-[#52BFA9]/18",
+  activeHighlightClass:
+    "bg-[#E1F1EE] ring-1 ring-[#21766B]/30 dark:bg-[#52BFA9]/20 dark:ring-[#52BFA9]/40",
 };
 
 export const PRIORITY_LABELS: Record<FieldPriority, string> = {

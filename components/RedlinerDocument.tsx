@@ -1,230 +1,140 @@
 "use client";
 
 import * as React from "react";
-import { Eye, EyeOff, MessageSquarePlus, ShieldAlert } from "lucide-react";
-import type { BriefAnalysis, VerifiedItem } from "@/lib/types/brief";
-import { FIELD_META_BY_ID } from "@/lib/rules/schema";
+import { AnimatePresence, motion } from "framer-motion";
+import {
+  Eye,
+  EyeOff,
+  MessageSquarePlus,
+  Pencil,
+  Plus,
+  RotateCcw,
+  X,
+} from "lucide-react";
+import { toast } from "sonner";
+import {
+  FIELD_IDS,
+  type BriefAnalysis,
+  type FieldId,
+  type UncoveredSentence,
+  type VerifiedItem,
+} from "@/lib/types/brief";
+import { BRIEF_SCHEMA, FIELD_META_BY_ID } from "@/lib/rules/schema";
 import { buildHighlightSegments } from "@/lib/engine/highlightSegments";
+import { getPrimaryCallout } from "@/lib/engine/flagCallouts";
 import type { WorkspaceAction } from "@/lib/engine/reducer";
 import {
   getSegmentDisplay,
   OUT_OF_SCOPE_DISPLAY,
   STATUS_DISPLAY,
 } from "@/components/statusStyles";
-import { Badge } from "@/components/ui/badge";
+import { StatusTag } from "@/components/StatusTag";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from "@/components/ui/popover";
+
+const EASE_OUT = [0.22, 1, 0.36, 1] as const;
 
 interface RedlinerDocumentProps {
   analysis: BriefAnalysis;
   activeItemId: string | null;
+  hoveredItemId?: string | null;
+  onHoverItem?: (itemId: string | null) => void;
+  inspectMaskedSignal?: number;
   dispatch: React.Dispatch<WorkspaceAction>;
 }
 
-function ItemPopoverSection({
-  item,
-  dispatch,
-  onClose,
-}: {
-  item: VerifiedItem;
-  dispatch: React.Dispatch<WorkspaceAction>;
-  onClose: () => void;
-}) {
-  const meta = FIELD_META_BY_ID[item.fieldId];
-  const isConfirmedOut =
-    item.status === "confirmed" &&
-    (item.isOutOfScope || item.polarity === "exclude");
-  const display = isConfirmedOut
-    ? OUT_OF_SCOPE_DISPLAY
-    : STATUS_DISPLAY[item.status];
-  const hasNegationOrExclude =
-    item.polarity === "exclude" ||
-    item.flags.some((f) => f.startsWith("check_negation:"));
+type PlainOrUncoveredSlice =
+  | { kind: "plain"; start: number; end: number; text: string }
+  | { kind: "uncovered"; sentence: UncoveredSentence };
 
-  return (
-    <div className="flex flex-col gap-2.5 border-b border-border pb-3 last:border-b-0 last:pb-0">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="text-xs font-semibold text-foreground">
-          {meta.label}
-        </span>
-        <Badge
-          variant="outline"
-          className={`text-[11px] font-medium ${display.badgeClass}`}
-        >
-          {display.label}
-        </Badge>
-      </div>
+function splitUncoveredInPlainSegment(
+  segStart: number,
+  segText: string,
+  uncoveredSentences: readonly UncoveredSentence[]
+): PlainOrUncoveredSlice[] {
+  const segEnd = segStart + segText.length;
+  const overlapping = uncoveredSentences
+    .filter((u) => u.start >= segStart && u.end <= segEnd)
+    .sort((a, b) => a.start - b.start);
 
-      <div className="flex flex-col gap-1">
-        <label className="text-[11px] font-medium text-muted-foreground">
-          Extracted Value (editable)
-        </label>
-        <input
-          type="text"
-          value={item.value}
-          onChange={(e) =>
-            dispatch({
-              type: "EDIT_ITEM_VALUE",
-              fieldId: item.fieldId,
-              itemId: item.id,
-              value: e.target.value,
-            })
-          }
-          className="w-full rounded border border-input bg-background px-2 py-1 text-xs text-foreground focus:outline-none focus:ring-1 focus:ring-ring"
-        />
-      </div>
+  if (overlapping.length === 0) {
+    return [{ kind: "plain", start: segStart, end: segEnd, text: segText }];
+  }
 
-      <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-        <span className="font-mono text-muted-foreground">
-          polarity: {item.polarity}
-        </span>
-        {item.flags.map((flag) => (
-          <Badge
-            key={flag}
-            variant="outline"
-            className="gap-1 border-amber-700/30 bg-amber-500/10 font-mono text-[10px] text-amber-900 dark:border-amber-400/30 dark:text-amber-300"
-          >
-            <ShieldAlert className="size-2.5" />
-            {flag}
-          </Badge>
-        ))}
-      </div>
+  const parts: PlainOrUncoveredSlice[] = [];
+  let cursor = segStart;
+  for (const sentence of overlapping) {
+    if (sentence.start > cursor) {
+      parts.push({
+        kind: "plain",
+        start: cursor,
+        end: sentence.start,
+        text: segText.slice(cursor - segStart, sentence.start - segStart),
+      });
+    }
+    parts.push({ kind: "uncovered", sentence });
+    cursor = sentence.end;
+  }
+  if (cursor < segEnd) {
+    parts.push({
+      kind: "plain",
+      start: cursor,
+      end: segEnd,
+      text: segText.slice(cursor - segStart),
+    });
+  }
+  return parts;
+}
 
-      {item.contextClause ? (
-        <div className="rounded border border-border bg-muted/50 px-2 py-1.5 text-[11px] text-muted-foreground">
-          <span className="font-medium text-foreground">Code-sliced clause: </span>
-          &quot;{item.contextClause}&quot;
-        </div>
-      ) : null}
-
-      <div className="flex flex-wrap gap-1.5 pt-1">
-        <Button
-          type="button"
-          size="sm"
-          variant={hasNegationOrExclude ? "outline" : "default"}
-          className="h-7 text-[11px]"
-          onClick={() => {
-            dispatch({
-              type: "ACCEPT_AS_DELIVERABLE",
-              fieldId: item.fieldId,
-              itemId: item.id,
-            });
-            onClose();
-          }}
-        >
-          {meta.inDeliverablesChecklist
-            ? "Confirm as Deliverable"
-            : "Accept as Confirmed"}
-        </Button>
-
-        <Button
-          type="button"
-          size="sm"
-          variant={hasNegationOrExclude ? "default" : "outline"}
-          className="h-7 text-[11px]"
-          onClick={() => {
-            dispatch({
-              type: "CONFIRM_OUT_OF_SCOPE",
-              fieldId: item.fieldId,
-              itemId: item.id,
-            });
-            onClose();
-          }}
-        >
-          Confirm as Out of Scope
-        </Button>
-
-        <Button
-          type="button"
-          size="sm"
-          variant="outline"
-          className="h-7 text-[11px]"
-          onClick={() => {
-            dispatch({
-              type: "DOWNGRADE_TO_UNCLEAR",
-              fieldId: item.fieldId,
-              itemId: item.id,
-            });
-            onClose();
-          }}
-        >
-          Downgrade to Unclear
-        </Button>
-
-        <Button
-          type="button"
-          size="sm"
-          variant="outline"
-          className="h-7 text-[11px]"
-          onClick={() => {
-            dispatch({
-              type: "MARK_FIELD_NA",
-              fieldId: item.fieldId,
-            });
-            onClose();
-          }}
-        >
-          Mark Field N/A
-        </Button>
-
-        <Button
-          type="button"
-          size="sm"
-          variant="ghost"
-          className="h-7 text-[11px] text-muted-foreground hover:text-destructive"
-          onClick={() => {
-            dispatch({
-              type: "DISMISS_ITEM",
-              fieldId: item.fieldId,
-              itemId: item.id,
-            });
-            onClose();
-          }}
-        >
-          Dismiss Hit
-        </Button>
-
-        <Button
-          type="button"
-          size="sm"
-          variant="ghost"
-          className="h-7 gap-1 text-[11px]"
-          onClick={() => {
-            dispatch({
-              type: "FOCUS_QUESTION_FOR_ITEM",
-              fieldId: item.fieldId,
-              itemId: item.id,
-            });
-            onClose();
-          }}
-        >
-          <MessageSquarePlus className="size-3" />
-          Turn into Client Question
-        </Button>
-      </div>
-    </div>
-  );
+function guessFieldForSentence(text: string): FieldId {
+  const lower = text.toLowerCase();
+  if (/\b(?:budget|\$|usd|eur|gbp|inr|rs|price|cost)\b/.test(lower)) return "budget";
+  if (/\b(?:launch|deadline|live|date|week|month|may|jan|feb|mar|apr|jun|jul|aug|sep|oct|nov|dec)\b/.test(lower)) return "deadline";
+  if (/\b(?:page|home|about|pricing|blog|faq|contact|footer|header)\b/.test(lower)) return "pages_sections";
+  if (/\b(?:webflow|wordpress|shopify|next\.?js|react|cloudflare|vercel|host|dns|cms|ssl|stack)\b/.test(lower)) return "technical_constraints";
+  if (/\b(?:copy|text|photos|images|logo|brand|assets|provide|supply)\b/.test(lower)) return "content_provider";
+  if (/\b(?:revision|feedback|round)\b/.test(lower)) return "revisions";
+  if (/\b(?:support|maintenance|post-launch|warranty)\b/.test(lower)) return "post_launch_support";
+  return "core_features";
 }
 
 export function RedlinerDocument({
   analysis,
   activeItemId,
+  hoveredItemId = null,
+  onHoverItem,
+  inspectMaskedSignal = 0,
   dispatch,
 }: RedlinerDocumentProps) {
   const [showMasked, setShowMasked] = React.useState(false);
-  const [openSegmentKey, setOpenSegmentKey] = React.useState<string | null>(
+  const [highlightMasked, setHighlightMasked] = React.useState(false);
+  const [showUnmapped, setShowUnmapped] = React.useState(false);
+  const [uncoveredSelection, setUncoveredSelection] = React.useState<{
+    sentence: UncoveredSentence;
+    seenActiveItemId: string | null;
+  } | null>(null);
+  const [uncoveredTargetField, setUncoveredTargetField] =
+    React.useState<FieldId>("core_features");
+  const [overlappingIds, setOverlappingIds] = React.useState<string[]>([]);
+  const [editingForItemId, setEditingForItemId] = React.useState<string | null>(
     null
   );
+
+  const activeUncovered =
+    uncoveredSelection && uncoveredSelection.seenActiveItemId === activeItemId
+      ? uncoveredSelection.sentence
+      : null;
+
   const itemRefs = React.useRef<Record<string, HTMLButtonElement | null>>({});
+  const maskedSectionRef = React.useRef<HTMLDivElement | null>(null);
 
   const segments = React.useMemo(
     () => buildHighlightSegments(analysis.originalText, analysis.fields),
     [analysis.originalText, analysis.fields]
+  );
+
+  const uncoveredSentences = React.useMemo(
+    () => analysis.uncoveredSentences ?? [],
+    [analysis.uncoveredSentences]
   );
 
   React.useEffect(() => {
@@ -234,6 +144,36 @@ export function RedlinerDocument({
       el.scrollIntoView({ behavior: "smooth", block: "nearest" });
     }
   }, [activeItemId]);
+
+  React.useEffect(() => {
+    if (inspectMaskedSignal <= 0) return;
+
+    const rafOpen = window.requestAnimationFrame(() => {
+      setShowMasked(true);
+      setHighlightMasked(true);
+    });
+
+    const scrollTimer = window.setTimeout(() => {
+      const el = maskedSectionRef.current;
+      if (!el) return;
+      const rect = el.getBoundingClientRect();
+      const outOfView =
+        rect.top < 90 || rect.bottom > window.innerHeight - 24;
+      if (outOfView) {
+        el.scrollIntoView({ behavior: "smooth", block: "center" });
+      }
+    }, 180);
+
+    const clearTimer = window.setTimeout(() => {
+      setHighlightMasked(false);
+    }, 1050);
+
+    return () => {
+      window.cancelAnimationFrame(rafOpen);
+      window.clearTimeout(scrollTimer);
+      window.clearTimeout(clearTimer);
+    };
+  }, [inspectMaskedSignal]);
 
   const firstSegmentForItem = React.useMemo(() => {
     const map = new Map<string, number>();
@@ -247,152 +187,631 @@ export function RedlinerDocument({
     return map;
   }, [segments]);
 
+  const allActiveItems = React.useMemo(() => {
+    const list: VerifiedItem[] = [];
+    for (const fId of FIELD_IDS) {
+      const audit = analysis.fields[fId];
+      if (audit && audit.status !== "na") {
+        list.push(...audit.items.filter((i) => i.status !== "na"));
+      }
+    }
+    return list;
+  }, [analysis.fields]);
+
+  const activeItem = React.useMemo(() => {
+    if (activeItemId) {
+      const exact = allActiveItems.find((i) => i.id === activeItemId);
+      if (exact) return exact;
+    }
+    return (
+      allActiveItems.find(
+        (i) => i.status !== "confirmed" && i.status !== "na"
+      ) ??
+      allActiveItems[0] ??
+      null
+    );
+  }, [allActiveItems, activeItemId]);
+
+  const activeMeta = activeItem ? FIELD_META_BY_ID[activeItem.fieldId] : null;
+  const activeDisplay = activeItem
+    ? activeItem.status === "confirmed" &&
+      (activeItem.isOutOfScope || activeItem.polarity === "exclude")
+      ? OUT_OF_SCOPE_DISPLAY
+      : STATUS_DISPLAY[activeItem.status]
+    : null;
+  const activeCallout = activeItem ? getPrimaryCallout(activeItem) : null;
+  const activeHasNegation = activeItem
+    ? activeItem.polarity === "exclude" ||
+      activeItem.flags.some((f) => f.startsWith("check_negation:"))
+    : false;
+  const activeRawSlice =
+    activeItem &&
+    activeItem.origEnd > activeItem.origStart &&
+    activeItem.origEnd <= analysis.originalText.length
+      ? analysis.originalText.slice(activeItem.origStart, activeItem.origEnd)
+      : null;
+
+  const overlappingPeers = React.useMemo(() => {
+    if (!activeItem || overlappingIds.length < 2) return [];
+    if (!overlappingIds.includes(activeItem.id)) return [];
+    return overlappingIds
+      .map((id) => allActiveItems.find((item) => item.id === id))
+      .filter((item): item is VerifiedItem => Boolean(item));
+  }, [activeItem, allActiveItems, overlappingIds]);
+
+  const isEditingValue =
+    Boolean(activeItem) && editingForItemId === activeItem?.id;
+
+  const handleSegmentClick = (items: readonly VerifiedItem[]) => {
+    if (items.length === 0) return;
+    setUncoveredSelection(null);
+    setOverlappingIds(items.map((i) => i.id));
+    dispatch({
+      type: "SET_ACTIVE_ITEM",
+      itemId: items[0].id,
+    });
+  };
+
+  const handleUncoveredClick = (sentence: UncoveredSentence) => {
+    setOverlappingIds([]);
+    setUncoveredSelection({ sentence, seenActiveItemId: activeItemId });
+    setUncoveredTargetField(guessFieldForSentence(sentence.text));
+  };
+
   return (
-    <Card className="border border-border bg-card shadow-none">
-      <CardHeader className="flex flex-col gap-3 border-b border-border pb-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <CardTitle className="text-sm font-semibold text-foreground">
-              Original Client Request (Scope Redliner)
-            </CardTitle>
-            <p className="text-xs text-muted-foreground">
-              Click any underlined phrase to inspect source grounding, safety
-              flags, or sign off.
-            </p>
-          </div>
+    <div className="paper-card flex flex-col gap-3.5 rounded-2xl p-4 sm:p-6">
+      {/* Utility header */}
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/70 pb-3">
+        <div className="flex flex-wrap items-center gap-x-3.5 gap-y-1 text-[11px] font-medium text-muted-foreground">
+          <span className="underline decoration-[2px] decoration-[#2B7A58] underline-offset-4 text-foreground/85 dark:decoration-[#59C39F]">
+            Confirmed
+          </span>
+          <span className="underline decoration-dashed decoration-[2px] decoration-[#21766B] underline-offset-4 text-foreground/85 dark:decoration-[#52BFA9]">
+            Out of Scope
+          </span>
+          <span className="underline decoration-wavy decoration-[1.5px] decoration-[#9E6118] underline-offset-4 text-foreground/85 dark:decoration-[#E0A055]">
+            Unclear / Needs Review
+          </span>
+          <span className="underline decoration-wavy decoration-[2px] decoration-[#B43C3C] underline-offset-4 text-foreground/85 dark:decoration-[#DF7C7F]">
+            Contradiction
+          </span>
+        </div>
+
+        <div className="no-print flex flex-wrap items-center gap-1.5">
+          {uncoveredSentences.length > 0 ? (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                setShowUnmapped((prev) => {
+                  const next = !prev;
+                  if (!next) setUncoveredSelection(null);
+                  return next;
+                });
+              }}
+              className={`tactile-press h-7 gap-1.5 rounded-full px-3 text-[11px] font-medium shadow-none ${
+                showUnmapped
+                  ? "border-slate-500/50 bg-slate-500/12 text-foreground"
+                  : "border-border bg-background/70 hover:bg-secondary"
+              }`}
+            >
+              {showUnmapped ? (
+                <EyeOff className="size-3" />
+              ) : (
+                <Eye className="size-3" />
+              )}
+              Show unmapped ({uncoveredSentences.length})
+            </Button>
+          ) : null}
+
           <Button
             type="button"
             variant="outline"
             size="sm"
             onClick={() => setShowMasked((prev) => !prev)}
-            className="h-7 gap-1.5 text-xs"
+            className="tactile-press h-7 gap-1.5 rounded-full border-border bg-background/70 px-3 text-[11px] font-medium shadow-none hover:bg-secondary"
           >
             {showMasked ? (
               <>
-                <EyeOff className="size-3.5" />
+                <EyeOff className="size-3" />
                 Hide Masked Payload
               </>
             ) : (
               <>
-                <Eye className="size-3.5" />
+                <Eye className="size-3" />
                 Inspect Masked Payload
               </>
             )}
           </Button>
         </div>
+      </div>
 
-        <div className="flex flex-wrap items-center gap-2 text-xs">
-          <span className="inline-flex items-center gap-1.5 rounded border border-emerald-700/35 bg-emerald-500/12 px-2 py-0.5 text-emerald-900 dark:border-emerald-400/40 dark:bg-emerald-500/15 dark:text-emerald-200">
-            <span className="underline decoration-2 decoration-emerald-700 dark:decoration-emerald-400">
-              Confirmed
-            </span>
-          </span>
-          <span className="inline-flex items-center gap-1.5 rounded border border-teal-700/40 bg-teal-500/12 px-2 py-0.5 text-teal-950 dark:border-teal-400/40 dark:bg-teal-500/18 dark:text-teal-200">
-            <span className="underline decoration-dashed decoration-2 decoration-teal-700 dark:decoration-teal-400">
-              Out of Scope
-            </span>
-          </span>
-          <span className="inline-flex items-center gap-1.5 rounded border border-amber-700/35 bg-amber-500/14 px-2 py-0.5 text-amber-950 dark:border-amber-400/40 dark:bg-amber-500/18 dark:text-amber-200">
-            <span className="underline decoration-2 decoration-amber-600 dark:decoration-amber-400">
-              Unclear / Needs Review
-            </span>
-          </span>
-          <span className="inline-flex items-center gap-1.5 rounded border border-red-700/40 bg-red-500/14 px-2 py-0.5 text-red-900 dark:border-red-400/45 dark:bg-red-500/20 dark:text-red-200">
-            <span className="underline decoration-wavy decoration-2 decoration-red-600 dark:decoration-red-400">
-              Contradiction
-            </span>
-          </span>
-        </div>
-      </CardHeader>
-
-      <CardContent className="flex flex-col gap-4 p-4">
+      {/* Expandable Masked Payload Inspection */}
+      <AnimatePresence initial={false}>
         {showMasked ? (
-          <div className="rounded-md border border-border bg-muted/60 p-3">
-            <div className="mb-1.5 flex items-center justify-between text-xs">
-              <span className="font-semibold text-foreground">
-                Exact Masked Payload Sent to Server (
-                {analysis.replacements.length} PII replacement
-                {analysis.replacements.length === 1 ? "" : "s"})
-              </span>
-              <span className="font-mono text-[11px] text-muted-foreground">
-                {analysis.maskedText.length} chars
-              </span>
+          <motion.div
+            initial={{ opacity: 0, height: 0 }}
+            animate={{ opacity: 1, height: "auto" }}
+            exit={{ opacity: 0, height: 0 }}
+            transition={{ duration: 0.2, ease: EASE_OUT }}
+            className="overflow-hidden"
+          >
+            <div
+              ref={maskedSectionRef}
+              className={`rounded-xl border p-3.5 transition-colors duration-300 ${
+                highlightMasked
+                  ? "animate-masked-attention border-brand bg-secondary ring-2 ring-brand/40 shadow-sm"
+                  : "border-border bg-secondary/60"
+              }`}
+            >
+              <div className="mb-1.5 flex items-center justify-between gap-2 text-xs">
+                <span className="font-semibold text-foreground">
+                  Exact Masked Payload Sent to Server (
+                  {analysis.replacements.length} PII replacement
+                  {analysis.replacements.length === 1 ? "" : "s"})
+                </span>
+                <span className="shrink-0 whitespace-nowrap font-mono text-[11px] text-muted-foreground">
+                  {analysis.maskedText.length} chars
+                </span>
+              </div>
+              <pre className="max-h-40 overflow-y-auto whitespace-pre-wrap break-words font-mono text-xs leading-relaxed text-foreground">
+                {analysis.maskedText}
+              </pre>
             </div>
-            <pre className="whitespace-pre-wrap break-words font-mono text-xs leading-relaxed text-foreground">
-              {analysis.maskedText}
-            </pre>
-          </div>
+          </motion.div>
         ) : null}
+      </AnimatePresence>
 
-        <div className="rounded-md border border-border bg-background p-4 font-sans text-sm leading-7 text-foreground whitespace-pre-wrap break-words lg:max-h-[calc(100vh-14rem)] lg:overflow-y-auto">
-          {segments.map((seg, idx) => {
-            if (seg.items.length === 0) {
+      {/* Editorial Client Quote Canvas (bounded scroll on >=1280px sticky dock) */}
+      <div className="print-full-scroll px-1 py-1 font-sans text-[15px] leading-[1.85] text-foreground whitespace-pre-wrap break-words sm:px-2 sm:text-[16px] sm:leading-[1.85] xl:max-h-[34vh] xl:overflow-y-auto">
+        {segments.map((seg, idx) => {
+          if (seg.items.length === 0) {
+            if (!showUnmapped || uncoveredSentences.length === 0) {
               return <span key={`${seg.start}-${seg.end}`}>{seg.text}</span>;
             }
-
-            const display = getSegmentDisplay(seg.items, seg.dominantStatus);
-            const segKey = `${seg.start}-${seg.end}`;
-            const isHighlighted =
-              activeItemId !== null &&
-              seg.items.some((item) => item.id === activeItemId);
-
+            const subParts = splitUncoveredInPlainSegment(
+              seg.start,
+              seg.text,
+              uncoveredSentences
+            );
             return (
-              <Popover
-                key={segKey}
-                open={openSegmentKey === segKey}
-                onOpenChange={(open) => setOpenSegmentKey(open ? segKey : null)}
-              >
-                <PopoverTrigger
-                  ref={(node) => {
-                    for (const item of seg.items) {
-                      if (firstSegmentForItem.get(item.id) === idx) {
-                        itemRefs.current[item.id] = node;
-                      }
-                    }
-                  }}
-                  type="button"
-                  onClick={() =>
-                    dispatch({
-                      type: "SET_ACTIVE_ITEM",
-                      itemId: seg.items[0].id,
-                    })
+              <React.Fragment key={`${seg.start}-${seg.end}`}>
+                {subParts.map((part) => {
+                  if (part.kind === "plain") {
+                    return (
+                      <span key={`${part.start}-${part.end}`}>{part.text}</span>
+                    );
                   }
-                  className={`inline cursor-pointer rounded-xs px-0.5 text-left transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 ${
-                    display?.underlineClass ?? ""
-                  } ${
-                    isHighlighted
-                      ? "ring-2 ring-foreground bg-accent/50 dark:ring-white animate-pulse"
-                      : ""
-                  }`}
+                  const s = part.sentence;
+                  const isActiveUnc =
+                    activeUncovered !== null &&
+                    activeUncovered.start === s.start &&
+                    activeUncovered.end === s.end;
+                  return (
+                    <button
+                      key={`unc-${s.start}-${s.end}`}
+                      type="button"
+                      onClick={() => handleUncoveredClick(s)}
+                      className={`mark-clone inline cursor-pointer rounded-[2px] py-0.5 text-left underline decoration-dashed decoration-[1.5px] decoration-slate-400/90 underline-offset-[5px] transition-colors hover:bg-slate-500/12 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring dark:decoration-slate-500 dark:hover:bg-slate-400/18 ${
+                        isActiveUnc
+                          ? "bg-slate-500/16 ring-1 ring-slate-500/40 dark:bg-slate-400/20"
+                          : ""
+                      }`}
+                    >
+                      {s.text}
+                    </button>
+                  );
+                })}
+              </React.Fragment>
+            );
+          }
+
+          const display = getSegmentDisplay(seg.items, seg.dominantStatus);
+          const segKey = `${seg.start}-${seg.end}`;
+          const isHighlighted =
+            !activeUncovered &&
+            activeItem !== null &&
+            seg.items.some((item) => item.id === activeItem.id);
+          const isCrossHovered =
+            hoveredItemId !== null &&
+            seg.items.some((item) => item.id === hoveredItemId);
+
+          return (
+            <button
+              key={segKey}
+              ref={(node) => {
+                for (const item of seg.items) {
+                  if (firstSegmentForItem.get(item.id) === idx) {
+                    itemRefs.current[item.id] = node;
+                  }
+                }
+              }}
+              type="button"
+              onClick={() => handleSegmentClick(seg.items)}
+              onMouseEnter={() => onHoverItem?.(seg.items[0].id)}
+              onMouseLeave={() => onHoverItem?.(null)}
+              className={`mark-clone inline scroll-mt-24 cursor-pointer rounded-[2px] py-0.5 text-left transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 ${
+                display?.underlineClass ?? ""
+              } ${isHighlighted ? display?.activeHighlightClass ?? "" : ""} ${
+                isCrossHovered && !isHighlighted
+                  ? "bg-brand/15 ring-1 ring-brand/45"
+                  : ""
+              }`}
+            >
+              {seg.text}
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Single Anchored Bottom Inspector Bar (replaces floating popover + thin strip) */}
+      <div className="no-print">
+        <AnimatePresence mode="wait" initial={false}>
+          {activeUncovered ? (
+            <motion.div
+              key={`uncovered-${activeUncovered.start}-${activeUncovered.end}`}
+              initial={{ opacity: 0, transform: "translateY(4px)" }}
+              animate={{ opacity: 1, transform: "translateY(0px)" }}
+              exit={{ opacity: 0, transform: "translateY(-3px)" }}
+              transition={{ duration: 0.16, ease: EASE_OUT }}
+              className="flex flex-col gap-2.5 rounded-xl border border-slate-500/35 bg-[#FAF8F4] p-3.5 dark:bg-secondary/80"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <span className="inline-flex items-center gap-1.5 rounded-full border border-slate-500/30 bg-slate-500/10 px-2 py-0.5 font-mono text-[10px] font-semibold tracking-wider text-foreground uppercase">
+                    Unmapped Sentence
+                  </span>
+                  <span className="font-mono text-[10px] text-muted-foreground">
+                    slice[{activeUncovered.start}..{activeUncovered.end}]
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setUncoveredSelection(null)}
+                  aria-label="Close unmapped sentence inspector"
+                  className="text-muted-foreground hover:text-foreground"
                 >
-                  {seg.text}
-                </PopoverTrigger>
-                <PopoverContent
-                  align="start"
-                  className="w-80 sm:w-96 max-h-[70vh] overflow-y-auto border border-border bg-popover p-3 text-popover-foreground"
-                >
-                  <div className="flex flex-col gap-3">
-                    {seg.items.map((item) => (
-                      <ItemPopoverSection
-                        key={item.id}
-                        item={item}
-                        dispatch={dispatch}
-                        onClose={() => setOpenSegmentKey(null)}
-                      />
+                  <X className="size-3.5" />
+                </button>
+              </div>
+
+              <div className="rounded-lg border border-border/80 bg-background/70 px-2.5 py-1.5 font-mono text-[11px] text-foreground break-words">
+                &quot;{activeUncovered.text}&quot;
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <label
+                    htmlFor="uncovered-field-select"
+                    className="text-[11px] text-muted-foreground"
+                  >
+                    Target field:
+                  </label>
+                  <select
+                    id="uncovered-field-select"
+                    value={uncoveredTargetField}
+                    onChange={(e) =>
+                      setUncoveredTargetField(e.target.value as FieldId)
+                    }
+                    className="h-7 rounded-lg border border-input bg-card px-2 text-[11px] text-foreground focus:outline-none focus:ring-2 focus:ring-ring/25"
+                  >
+                    {BRIEF_SCHEMA.map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      dispatch({
+                        type: "ADD_ITEM_FROM_UNCOVERED",
+                        fieldId: uncoveredTargetField,
+                        text: activeUncovered.text,
+                        start: activeUncovered.start,
+                        end: activeUncovered.end,
+                      });
+                      toast.success(
+                        `Added to ${FIELD_META_BY_ID[uncoveredTargetField].label}`
+                      );
+                      setUncoveredSelection(null);
+                    }}
+                    className="tactile-press h-7 gap-1 rounded-lg border-border bg-card px-2.5 text-[11px] font-medium shadow-none hover:bg-secondary"
+                  >
+                    <Plus className="size-3" />
+                    Add to Brief
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    onClick={() => {
+                      dispatch({
+                        type: "ADD_CUSTOM_QUESTION",
+                        fieldId: uncoveredTargetField,
+                        text: `Could you clarify what you meant by "${activeUncovered.text}"?`,
+                      });
+                      dispatch({ type: "SET_ACTIVE_TAB", tab: "questions" });
+                      toast.success("Added to Client Email questions");
+                      setUncoveredSelection(null);
+                    }}
+                    className="tactile-press h-7 gap-1 rounded-lg bg-brand px-3 text-[11px] font-semibold text-brand-foreground hover:brightness-110"
+                  >
+                    <MessageSquarePlus className="size-3" />
+                    Turn into Question
+                  </Button>
+                </div>
+              </div>
+            </motion.div>
+          ) : activeItem && activeMeta && activeDisplay ? (
+            <motion.div
+              key={activeItem.id}
+              initial={{ opacity: 0, transform: "translateY(4px)" }}
+              animate={{ opacity: 1, transform: "translateY(0px)" }}
+              exit={{ opacity: 0, transform: "translateY(-3px)" }}
+              transition={{ duration: 0.16, ease: EASE_OUT }}
+              className="flex flex-col gap-2.5 rounded-xl border border-border bg-[#FAF8F4] p-3.5 dark:bg-secondary/80"
+            >
+              {/* Inspector Header: Field badge, status, edited indicator, sibling pills */}
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-xs font-semibold text-foreground">
+                    {activeMeta.label}
+                  </span>
+                  <StatusTag display={activeDisplay} />
+                  {activeItem.userEdited ? (
+                    <span className="inline-flex items-center gap-1 rounded-full border border-brand/30 bg-brand/10 px-2 py-0.5 font-mono text-[10px] font-medium text-brand">
+                      Edited by you
+                    </span>
+                  ) : null}
+                  {activeItem.userEdited && activeItem.originalValue ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        dispatch({
+                          type: "RESTORE_ITEM_VALUE",
+                          fieldId: activeItem.fieldId,
+                          itemId: activeItem.id,
+                        });
+                        toast.success("Restored original extracted value");
+                      }}
+                      className="inline-flex items-center gap-1 text-[11px] font-medium text-muted-foreground hover:text-foreground"
+                    >
+                      <RotateCcw className="size-3" />
+                      Restore
+                    </button>
+                  ) : null}
+                </div>
+
+                {overlappingPeers.length > 1 ? (
+                  <div className="flex flex-wrap items-center gap-1">
+                    <span className="font-mono text-[10px] text-muted-foreground">
+                      Overlaps:
+                    </span>
+                    {overlappingPeers.map((peer) => (
+                      <button
+                        key={peer.id}
+                        type="button"
+                        onClick={() =>
+                          dispatch({ type: "SET_ACTIVE_ITEM", itemId: peer.id })
+                        }
+                        className={`rounded-full border px-2 py-0.5 font-mono text-[10px] transition-colors ${
+                          peer.id === activeItem.id
+                            ? "border-brand bg-brand/12 text-foreground font-semibold"
+                            : "border-border bg-card text-muted-foreground hover:text-foreground"
+                        }`}
+                      >
+                        {FIELD_META_BY_ID[peer.fieldId].label}
+                      </button>
                     ))}
                   </div>
-                </PopoverContent>
-              </Popover>
-            );
-          })}
-        </div>
+                ) : null}
+              </div>
 
-        <p className="text-[11px] text-muted-foreground">
-          Unmentioned fields have no phrase to highlight and are flagged as{" "}
-          <span className="font-medium text-foreground">To be confirmed</span>{" "}
-          in the Brief & Audit tab.
-        </p>
-      </CardContent>
-    </Card>
+              {/* Gate-1 Slice Proof + Inline Value Toggle */}
+              <div className="flex flex-col gap-1.5 rounded-lg border border-border/80 bg-background/75 px-2.5 py-2">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                  <span className="font-mono text-muted-foreground">
+                    {activeRawSlice !== null
+                      ? `slice[${activeItem.origStart}..${activeItem.origEnd}]: "${activeRawSlice}"`
+                      : `manual_entry: "${activeItem.value}"`}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setEditingForItemId((prev) =>
+                        prev === activeItem.id ? null : activeItem.id
+                      )
+                    }
+                    className="inline-flex shrink-0 items-center gap-1 font-medium text-muted-foreground hover:text-foreground"
+                  >
+                    <Pencil className="size-3" />
+                    {isEditingValue ? "Close editor" : "Edit value"}
+                  </button>
+                </div>
+
+                {isEditingValue ? (
+                  <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                    <input
+                      type="text"
+                      value={activeItem.value}
+                      aria-label={`Edit ${activeMeta.label} value`}
+                      onChange={(e) =>
+                        dispatch({
+                          type: "EDIT_ITEM_VALUE",
+                          fieldId: activeItem.fieldId,
+                          itemId: activeItem.id,
+                          value: e.target.value,
+                        })
+                      }
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") setEditingForItemId(null);
+                      }}
+                      className="min-w-0 flex-1 rounded-lg border border-input bg-card px-2.5 py-1 font-mono text-xs text-foreground focus:outline-none focus:ring-2 focus:ring-ring/25"
+                    />
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => setEditingForItemId(null)}
+                      className="h-7 rounded-lg border-border bg-card px-2.5 text-[11px]"
+                    >
+                      Done
+                    </Button>
+                  </div>
+                ) : (
+                  <div className="text-xs font-medium text-foreground">
+                    Extracted: {activeItem.value}
+                  </div>
+                )}
+              </div>
+
+              {/* Human-Readable Risk / Decide Callout */}
+              {activeCallout ? (
+                <div className="flex flex-col gap-0.5 rounded-lg border border-border/70 bg-card/85 px-2.5 py-2 text-[11px] leading-relaxed">
+                  <div>
+                    <span className="font-semibold text-[#9E6118] dark:text-[#E0A055]">
+                      Risk:{" "}
+                    </span>
+                    <span className="text-foreground/90">
+                      {activeCallout.risk}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="font-semibold text-foreground">
+                      Decide:{" "}
+                    </span>
+                    <span className="text-muted-foreground">
+                      {activeCallout.decide}
+                    </span>
+                  </div>
+                </div>
+              ) : null}
+
+              {/* All 6 Inspector Actions */}
+              <div className="flex flex-wrap items-center gap-1.5">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={activeHasNegation ? "outline" : "default"}
+                  className={`tactile-press h-7 rounded-lg px-2.5 text-[11px] ${
+                    !activeHasNegation
+                      ? "bg-brand text-brand-foreground hover:brightness-110"
+                      : "border-border bg-card"
+                  }`}
+                  onClick={() => {
+                    dispatch({
+                      type: "ACCEPT_AS_DELIVERABLE",
+                      fieldId: activeItem.fieldId,
+                      itemId: activeItem.id,
+                    });
+                    toast.success(`Confirmed ${activeMeta.label}`);
+                  }}
+                >
+                  Confirm
+                </Button>
+
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={activeHasNegation ? "default" : "outline"}
+                  className={`tactile-press h-7 rounded-lg px-2.5 text-[11px] ${
+                    activeHasNegation
+                      ? "bg-[#21766B] text-white hover:brightness-110 dark:bg-[#52BFA9] dark:text-[#111]"
+                      : "border-border bg-card"
+                  }`}
+                  onClick={() => {
+                    dispatch({
+                      type: "CONFIRM_OUT_OF_SCOPE",
+                      fieldId: activeItem.fieldId,
+                      itemId: activeItem.id,
+                    });
+                    toast.success(`Marked ${activeMeta.label} as Out of Scope`);
+                  }}
+                >
+                  Confirm Out of Scope
+                </Button>
+
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="tactile-press h-7 rounded-lg border-border bg-card px-2.5 text-[11px]"
+                  onClick={() =>
+                    dispatch({
+                      type: "DOWNGRADE_TO_UNCLEAR",
+                      fieldId: activeItem.fieldId,
+                      itemId: activeItem.id,
+                    })
+                  }
+                >
+                  Downgrade
+                </Button>
+
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="tactile-press h-7 rounded-lg border-border bg-card px-2.5 text-[11px]"
+                  onClick={() => {
+                    dispatch({
+                      type: "MARK_FIELD_NA",
+                      fieldId: activeItem.fieldId,
+                    });
+                    toast.success(`Marked ${activeMeta.label} N/A`);
+                  }}
+                >
+                  Mark N/A
+                </Button>
+
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  className="tactile-press h-7 gap-1 rounded-lg px-2.5 text-[11px] text-brand hover:bg-brand/10"
+                  onClick={() =>
+                    dispatch({
+                      type: "FOCUS_QUESTION_FOR_ITEM",
+                      fieldId: activeItem.fieldId,
+                      itemId: activeItem.id,
+                    })
+                  }
+                >
+                  <MessageSquarePlus className="size-3" />
+                  Add Question
+                </Button>
+
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  className="tactile-press h-7 rounded-lg px-2.5 text-[11px] text-muted-foreground hover:text-destructive"
+                  onClick={() =>
+                    dispatch({
+                      type: "DISMISS_ITEM",
+                      fieldId: activeItem.fieldId,
+                      itemId: activeItem.id,
+                    })
+                  }
+                >
+                  Dismiss Hit
+                </Button>
+              </div>
+            </motion.div>
+          ) : null}
+        </AnimatePresence>
+      </div>
+
+      <p className="no-print text-[11px] text-muted-foreground">
+        Click any underlined phrase to inspect exact source slices, edit values,
+        or log exclusions. Unmentioned fields remain marked{" "}
+        <span className="font-medium text-foreground">To be confirmed</span>.
+      </p>
+    </div>
   );
 }

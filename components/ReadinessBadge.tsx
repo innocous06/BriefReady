@@ -1,13 +1,13 @@
 "use client";
 
 import * as React from "react";
+import Link from "next/link";
 import {
-  AlertTriangle,
+  ClipboardPaste,
   Eye,
   EyeOff,
   KeyRound,
   Moon,
-  ShieldCheck,
   Sun,
 } from "lucide-react";
 import type { BriefAnalysis } from "@/lib/types/brief";
@@ -26,6 +26,7 @@ import {
 } from "@/components/ui/tooltip";
 
 interface ReadinessBadgeProps {
+  headerRef?: React.Ref<HTMLElement>;
   analysis: BriefAnalysis | null;
   fallbackReason?: string;
   forceFallback: boolean;
@@ -35,9 +36,12 @@ interface ReadinessBadgeProps {
   onClearCustomApiKey: () => void;
   isDark: boolean;
   onToggleTheme: () => void;
+  onPasteNew?: () => void;
+  isInputExpanded?: boolean;
 }
 
 export function ReadinessBadge({
+  headerRef,
   analysis,
   fallbackReason,
   forceFallback,
@@ -47,6 +51,8 @@ export function ReadinessBadge({
   onClearCustomApiKey,
   isDark,
   onToggleTheme,
+  onPasteNew,
+  isInputExpanded = false,
 }: ReadinessBadgeProps) {
   const [keyPopoverOpen, setKeyPopoverOpen] = React.useState(false);
   const [draftKey, setDraftKey] = React.useState(customApiKey);
@@ -54,9 +60,6 @@ export function ReadinessBadge({
   const [keyError, setKeyError] = React.useState<string | null>(null);
 
   const hasCustomKey = customApiKey.trim().length > 0;
-  const score = analysis?.readinessScore ?? 0;
-  const earned = analysis?.weightedEarned ?? 0;
-  const total = analysis?.weightedTotal ?? 27;
   const isFallbackMode = analysis ? analysis.mode === "fallback" : forceFallback;
 
   const handleOpenChange = (open: boolean) => {
@@ -86,204 +89,198 @@ export function ReadinessBadge({
   };
 
   return (
-    <header className="border-b border-border bg-card">
-      <div className="mx-auto flex max-w-7xl flex-col gap-3 px-4 py-3.5 sm:px-6 lg:flex-row lg:items-center lg:justify-between">
-        <div className="flex flex-wrap items-center gap-3">
-          <div>
-            <div className="flex items-center gap-2">
-              <h1 className="text-lg font-semibold tracking-tight text-foreground">
-                BriefReady
-              </h1>
-              <Badge
-                variant="outline"
-                className="font-mono text-[11px] font-medium"
-              >
-                Team AXILLA
-              </Badge>
-            </div>
-            <p className="text-xs text-muted-foreground">
-              Scope Redliner for Freelancers
-            </p>
+    <header
+      ref={headerRef}
+      className="no-print sticky top-0 z-30 shrink-0 border-b border-border bg-card"
+    >
+      <div className="mx-auto max-w-4xl px-4 py-2.5 sm:px-6 xl:max-w-[1360px]">
+        <div className="flex flex-wrap items-center justify-between gap-2 sm:flex-nowrap">
+          <div className="flex items-baseline gap-2.5">
+            <Link
+              href="/"
+              className="font-serif text-lg font-semibold tracking-tight text-foreground transition-opacity hover:opacity-80 sm:text-[20px]"
+            >
+              BriefReady
+            </Link>
+            <span className="hidden border-l border-border pl-2.5 font-mono text-[10px] font-medium tracking-wider text-muted-foreground uppercase sm:inline-block">
+              Team AXILLA
+            </span>
           </div>
-        </div>
 
-        <div className="flex flex-wrap items-center gap-3">
-          {analysis ? (
-            <div className="flex items-center gap-2.5 rounded-md border border-border bg-background px-3 py-1.5">
-              <div className="flex flex-col gap-1">
-                <div className="flex items-center gap-2 text-xs">
-                  <span className="font-medium text-foreground">
-                    Readiness:
-                  </span>
-                  <span className="font-mono font-semibold text-foreground">
-                    {score}% ({earned}/{total} pts)
-                  </span>
-                </div>
-                <div
-                  className="h-1.5 w-36 overflow-hidden rounded-full bg-muted"
-                  role="progressbar"
-                  aria-valuenow={score}
-                  aria-valuemin={0}
-                  aria-valuemax={100}
-                  aria-label="Brief Readiness Score"
-                >
-                  <div
-                    className="h-full bg-foreground transition-all duration-200"
-                    style={{ width: `${Math.min(100, Math.max(0, score))}%` }}
-                  />
-                </div>
-              </div>
-            </div>
-          ) : null}
-
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <div
-                  className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-medium ${
+          <div className="flex flex-wrap items-center gap-1.5 sm:flex-nowrap sm:gap-2">
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <div className="inline-flex h-7 items-center gap-1.5 rounded-full border border-border bg-background/70 px-2.5 font-mono text-[10px] font-medium text-foreground transition-colors" />
+                }
+              >
+                <span
+                  aria-hidden="true"
+                  className={`size-1.5 shrink-0 rounded-full ${
                     isFallbackMode
-                      ? "border-amber-700/35 bg-amber-500/14 text-amber-950 dark:border-amber-400/40 dark:bg-amber-500/18 dark:text-amber-200"
-                      : "border-emerald-700/35 bg-emerald-500/12 text-emerald-900 dark:border-emerald-400/40 dark:bg-emerald-500/15 dark:text-emerald-200"
+                      ? "bg-[#9E6118] dark:bg-[#E0A055]"
+                      : "bg-[#2B7A58] dark:bg-[#59C39F]"
                   }`}
                 />
-              }
-            >
-              {isFallbackMode ? (
-                <AlertTriangle className="size-3.5 shrink-0" />
-              ) : (
-                <ShieldCheck className="size-3.5 shrink-0" />
-              )}
-              <span>
+                <span>{isFallbackMode ? "Fallback" : "Hybrid"}</span>
+              </TooltipTrigger>
+              <TooltipContent>
                 {isFallbackMode
-                  ? "Rule-Only Fallback (Reduced Mode)"
-                  : "Hybrid AI + Code Guards"}
+                  ? fallbackReason ||
+                    "Running 100% locally in your browser. Items require human confirmation."
+                  : "Gemini 3.5 Flash Lite extracts structured JSON; deterministic code checks quotes and safety."}
+              </TooltipContent>
+            </Tooltip>
+
+            <label className="tactile-press inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full border border-border bg-background/70 px-2.5 text-[11px] font-medium text-foreground hover:bg-secondary/70">
+              <Switch
+                size="sm"
+                checked={forceFallback}
+                onCheckedChange={onToggleFallback}
+                aria-label="Simulate AI Outage (Fallback Mode)"
+              />
+              <span className="hidden whitespace-nowrap leading-none sm:inline">
+                Offline
               </span>
-            </TooltipTrigger>
-            <TooltipContent>
-              {isFallbackMode
-                ? fallbackReason ||
-                  "Running 100% locally in your browser. Items require human confirmation."
-                : "Gemini 3.5 Flash Lite extracts structured JSON; deterministic code verifies quotes and safety."}
-            </TooltipContent>
-          </Tooltip>
+            </label>
 
-          <label className="flex max-w-full cursor-pointer items-center gap-2 rounded-md border border-border bg-background px-2.5 py-1.5 text-xs text-foreground">
-            <Switch
-              checked={forceFallback}
-              onCheckedChange={onToggleFallback}
-              aria-label="Simulate AI Outage (Fallback Mode)"
-            />
-            <span className="leading-snug">Simulate AI Outage (Fallback Mode)</span>
-          </label>
-
-          <Popover open={keyPopoverOpen} onOpenChange={handleOpenChange}>
-            <PopoverTrigger
-              render={
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  aria-label="Configure temporary Gemini API key"
-                  className={`gap-1.5 text-xs ${
-                    hasCustomKey
-                      ? "border-emerald-700/45 bg-emerald-500/10 text-emerald-900 dark:border-emerald-400/45 dark:bg-emerald-500/15 dark:text-emerald-200"
-                      : ""
-                  }`}
-                />
-              }
-            >
-              <KeyRound className="size-3.5" />
-              <span>{hasCustomKey ? "Custom Key" : "API Key"}</span>
-            </PopoverTrigger>
-            <PopoverContent align="end" className="w-80 p-3.5">
-              <form onSubmit={handleSaveKey} className="flex flex-col gap-2.5">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-semibold text-foreground">
-                    Custom Gemini API Key
-                  </span>
-                  <Badge variant="outline" className="font-mono text-[10px]">
-                    Session Only
-                  </Badge>
-                </div>
-                <p className="text-[11px] leading-relaxed text-muted-foreground">
-                  Temporary override if testers hit shared RPM limits. Stored
-                  only in this browser tab (sessionStorage) and never saved on
-                  our servers.
-                </p>
-                <div className="relative flex items-center">
-                  <input
-                    type={showKey ? "text" : "password"}
-                    value={draftKey}
-                    onChange={(e) => {
-                      setDraftKey(e.target.value);
-                      if (keyError) setKeyError(null);
-                    }}
-                    placeholder="AIza..."
-                    autoComplete="off"
-                    spellCheck={false}
-                    aria-label="Temporary Gemini API key"
-                    className="h-8 w-full rounded-md border border-input bg-background pr-8 pl-2.5 font-mono text-xs text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowKey((prev) => !prev)}
-                    aria-label={showKey ? "Hide API key" : "Show API key"}
-                    className="absolute right-2 text-muted-foreground hover:text-foreground"
-                  >
-                    {showKey ? (
-                      <EyeOff className="size-3.5" />
-                    ) : (
-                      <Eye className="size-3.5" />
-                    )}
-                  </button>
-                </div>
-                {keyError ? (
-                  <p className="text-[11px] text-destructive">{keyError}</p>
-                ) : null}
-                <div className="flex items-center justify-between gap-2 pt-0.5">
+            <Popover open={keyPopoverOpen} onOpenChange={handleOpenChange}>
+              <PopoverTrigger
+                render={
                   <Button
                     type="button"
-                    variant="ghost"
+                    variant="outline"
                     size="sm"
-                    disabled={!hasCustomKey && !draftKey.trim()}
-                    onClick={() => {
-                      setDraftKey("");
-                      setKeyError(null);
-                      onClearCustomApiKey();
-                      setKeyPopoverOpen(false);
-                    }}
-                    className="h-7 px-2 text-xs text-muted-foreground"
-                  >
-                    Use Default
-                  </Button>
-                  <Button type="submit" size="sm" className="h-7 px-3 text-xs">
-                    Save Key
-                  </Button>
-                </div>
-              </form>
-            </PopoverContent>
-          </Popover>
+                    aria-label="Configure temporary Gemini API key"
+                    className="tactile-press h-7 gap-1.5 rounded-full border-border bg-background/70 px-2.5 text-[11px] font-medium shadow-none hover:bg-secondary/70"
+                  />
+                }
+              >
+                {hasCustomKey ? (
+                  <span
+                    aria-hidden="true"
+                    className="size-1.5 shrink-0 rounded-full bg-[#2B7A58] dark:bg-[#59C39F]"
+                  />
+                ) : (
+                  <KeyRound className="size-3 shrink-0 text-muted-foreground" />
+                )}
+                <span className="hidden sm:inline">
+                  {hasCustomKey ? "Custom Key" : "API Key"}
+                </span>
+              </PopoverTrigger>
+              <PopoverContent
+                align="end"
+                className="w-80 rounded-2xl border border-border bg-popover p-4 shadow-xl"
+              >
+                <form
+                  onSubmit={handleSaveKey}
+                  className="flex flex-col gap-2.5"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-foreground">
+                      Custom Gemini API Key
+                    </span>
+                    <Badge
+                      variant="outline"
+                      className="rounded-full font-mono text-[10px]"
+                    >
+                      Session Only
+                    </Badge>
+                  </div>
+                  <p className="text-[11px] leading-relaxed text-muted-foreground">
+                    Temporary override if testers hit shared RPM limits. Stored
+                    only in this browser tab (sessionStorage) and never saved on
+                    our servers.
+                  </p>
+                  <div className="relative flex items-center">
+                    <input
+                      type={showKey ? "text" : "password"}
+                      value={draftKey}
+                      onChange={(e) => {
+                        setDraftKey(e.target.value);
+                        if (keyError) setKeyError(null);
+                      }}
+                      placeholder="AIza..."
+                      autoComplete="off"
+                      spellCheck={false}
+                      aria-label="Temporary Gemini API key"
+                      className="h-8 w-full rounded-xl border border-input bg-background pr-8 pl-3 font-mono text-xs text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowKey((prev) => !prev)}
+                      aria-label={showKey ? "Hide API key" : "Show API key"}
+                      className="absolute right-2.5 text-muted-foreground hover:text-foreground"
+                    >
+                      {showKey ? (
+                        <EyeOff className="size-3.5" />
+                      ) : (
+                        <Eye className="size-3.5" />
+                      )}
+                    </button>
+                  </div>
+                  {keyError ? (
+                    <p className="text-[11px] text-destructive">{keyError}</p>
+                  ) : null}
+                  <div className="flex items-center justify-between gap-2 pt-0.5">
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      disabled={!hasCustomKey && !draftKey.trim()}
+                      onClick={() => {
+                        setDraftKey("");
+                        setKeyError(null);
+                        onClearCustomApiKey();
+                        setKeyPopoverOpen(false);
+                      }}
+                      className="h-7 rounded-full px-2.5 text-xs text-muted-foreground"
+                    >
+                      Use Default
+                    </Button>
+                    <Button
+                      type="submit"
+                      size="sm"
+                      className="h-7 rounded-full bg-brand px-3.5 text-xs text-brand-foreground hover:brightness-110"
+                    >
+                      Save Key
+                    </Button>
+                  </div>
+                </form>
+              </PopoverContent>
+            </Popover>
 
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={onToggleTheme}
-            aria-label={isDark ? "Switch to light mode" : "Switch to dark mode"}
-            className="gap-1.5"
-          >
-            {isDark ? (
-              <>
-                <Sun className="size-3.5" />
-                <span className="hidden sm:inline">Light</span>
-              </>
-            ) : (
-              <>
-                <Moon className="size-3.5" />
-                <span className="hidden sm:inline">Dark</span>
-              </>
-            )}
-          </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={onToggleTheme}
+              aria-label={isDark ? "Switch to light mode" : "Switch to dark mode"}
+              className="tactile-press h-7 gap-1.5 rounded-full border-border bg-background/70 px-2.5 text-[11px] font-medium shadow-none hover:bg-secondary/70"
+            >
+              {isDark ? (
+                <Sun className="size-3.5 text-[#E0A055]" />
+              ) : (
+                <Moon className="size-3.5 text-muted-foreground" />
+              )}
+              <span className="sr-only">
+                {isDark ? "Light" : "Dark"}
+              </span>
+            </Button>
+
+            {analysis && onPasteNew ? (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={onPasteNew}
+                className="tactile-press h-7 gap-1.5 rounded-full border-border bg-card px-3 text-[11px] font-medium text-foreground shadow-none hover:bg-secondary"
+              >
+                <ClipboardPaste className="size-3 text-muted-foreground" />
+                <span>{isInputExpanded ? "Hide Input" : "Paste New"}</span>
+              </Button>
+            ) : null}
+          </div>
         </div>
       </div>
     </header>
