@@ -56,19 +56,19 @@ npm run preview:cf
 
 1. **Reversible PII Masking (`maskPII`):** Masks emails, phones, and URLs in the browser across the 5,000-char request and optional 2,000-char Prior Context box.
 2. **Browser Rule Scan (`scanMaskedText`):** Runs regex and `chrono-node` hints before calling `POST /api/analyze`.
-3. **Structured Extraction (`gemini-3.5-flash-lite`):** Uses `store: false`, `thinking_level: "minimal"` (Free API tier; Paid tier for production), Zod validation, and retries.
+3. **Structured Extraction (`gemini-3.5-flash-lite`):** Uses `store: false`, `thinking_level: "minimal"` (Free API tier; Paid tier for production), Zod validation, retries, and an optional session-only `x-gemini-api-key` header override.
 4. **Deterministic Guards (`evaluateSafetyGuards`):** Verifies quotes verbatim in primary `maskedText` and enforces vague-term, negation, third-party, prompt-injection, and contradiction checks.
-5. **Interactive Scope Redliner:** Sticky Redliner, collapsible input bar, Light/Dark modes, Out of Scope separation, `Full Intake` vs. `This Message Only` toggle, and `Already settled (N/A)`.
-6. **Rule-Only Fallback (`runRuleOnlyFallback`):** Runs 100% locally on API failure or manual toggle (`"detected_needs_review"` only), with inline `Retry with AI`.
+5. **Interactive Scope Redliner:** Sticky columns with window scroll, auto-collapsing input bar, Light/Dark modes, Out of Scope separation, `Full Intake` vs. `This Message Only` toggle, and `Already settled (N/A)`.
+6. **Rule-Only Fallback (`runRuleOnlyFallback`):** Runs 100% locally through `evaluateSafetyGuards()`; confirms only strictly anchored zero-flag facts (`budget`, launch `deadline`, `revisions`, `post_launch_support`) while keeping other hits `"detected_needs_review"` with 1-click `"Confirm All Clean Hits"`.
 
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the 9-step pipeline, offset mapping, and Free-tier privacy mitigations.
 
 ## Verification & Recorded Results
 
-- **Unit test suite (`npm test`):** `9` test files, `41` tests passing via Vitest covering PII masking/unmasking, `chrono-node` + regex scanning, exact quote verification, newline isolation, prompt-injection & safety guards, contradiction resolution, reducer state transitions, question scope filtering, `maskedPriorContext`, highlight segmenting, and `/api/analyze` route validation/retry/rate-limiting.
+- **Unit test suite (`npm test`):** `9` test files, `47` tests passing via Vitest covering PII masking/unmasking, `chrono-node` + regex scanning, exact quote verification, newline isolation, prompt-injection & safety guards, contradiction resolution, strict fallback anchoring & batch confirm, reducer state transitions, question scope filtering, `maskedPriorContext`, highlight segmenting, and `/api/analyze` route validation/retry/custom-key header/rate-limiting.
 - **12-request synthetic evaluation (`npm run eval -- --verbose`):**
-  - `fallback` (`runRuleOnlyFallback`): False Confirmation Rate `0.0%` (`0/104`), Missing-Field Recall `97.5%` (`79/81`), Guard Trap Block Rate `100.0%` (`22/22`), Avg Latency `14.06 ms`.
-  - `hybrid` (`gemini-3.5-flash-lite`, `thinking_level: "minimal"`): False Confirmation Rate `1.0%` (`1/104`), Missing-Field Recall `98.8%` (`80/81`), Guard Trap Block Rate `100.0%` (`22/22`), Avg Latency `~3.9s-7.9s` (`3916.38 ms` initial `minimal` benchmark; `7949.60 ms` post-guard run under Free API tier variance).
+  - `fallback` (`runRuleOnlyFallback`): False Confirmation Rate `0.0%` (`0/104`), Missing-Field Recall `97.5%` (`79/81`), Guard Trap Block Rate `100.0%` (`22/22`), Avg Latency `38.09 ms`.
+  - `hybrid` (`gemini-3.5-flash-lite`, `thinking_level: "minimal"`): False Confirmation Rate `1.0%` (`1/104`), Missing-Field Recall `98.8%` (`80/81`), Guard Trap Block Rate `100.0%` (`22/22`), Avg Latency `16703.90 ms` (Free API tier variance).
   - General Chatbot Baseline row is pending manual execution (see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)).
 
 ## Bug Log & User Testing

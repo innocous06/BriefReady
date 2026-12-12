@@ -21,7 +21,7 @@ Team: AXILLA
 
 ## 3. AI Coding & Architecture Assistants
 
-- **Antigravity:** Used during Round 2 implementation for project scaffolding, TypeScript module implementation, UI wiring, and Vitest test authoring, with all code reviewed and tested against the 41-test Vitest suite by the team.
+- **Antigravity:** Used during Round 2 implementation for project scaffolding, TypeScript module implementation, UI wiring, and Vitest test authoring, with all code reviewed and tested against the 47-test Vitest suite by the team.
 - **Gemini:** Used during Round 1 planning and architecture review.
 
 ## 4. Deployment Shift Note (Vercel -> Cloudflare Workers)
