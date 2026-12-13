@@ -417,4 +417,87 @@ describe("workspace reducer and deliverables filtering", () => {
     ).toBe("unclear");
     expect(state.analysis!.readinessScore).toBeGreaterThan(scoreBefore);
   });
+
+  it("EDIT_ITEM_VALUE tracks userEdited and RESTORE_ITEM_VALUE reverts back cleanly", () => {
+    const analysis = buildHybridAnalysis("Launch on 2026-12-20.", [
+      {
+        fieldId: "deadline",
+        value: "2026-12-20",
+        polarity: "include",
+        proposedStatus: "confirmed",
+        evidenceSpan: "2026-12-20",
+      },
+    ]);
+    let state = briefReducer(initialWorkspaceState, {
+      type: "SET_ANALYSIS",
+      analysis,
+    });
+    const item = state.analysis!.fields.deadline.items[0];
+    state = briefReducer(state, {
+      type: "EDIT_ITEM_VALUE",
+      fieldId: "deadline",
+      itemId: item.id,
+      value: "2026-12-22",
+    });
+
+    const edited = state.analysis!.fields.deadline.items[0];
+    expect(edited.value).toBe("2026-12-22");
+    expect(edited.userEdited).toBe(true);
+    expect(edited.originalValue).toBe("2026-12-20");
+
+    state = briefReducer(state, {
+      type: "RESTORE_ITEM_VALUE",
+      fieldId: "deadline",
+      itemId: item.id,
+    });
+    const restored = state.analysis!.fields.deadline.items[0];
+    expect(restored.value).toBe("2026-12-20");
+    expect(restored.userEdited).toBeUndefined();
+    expect(restored.originalValue).toBeUndefined();
+  });
+
+  it("ADD_ITEM_FROM_UNCOVERED promotes slice, updates readiness, and clears uncovered range; SET_EMAIL_PREFS customizes email output", () => {
+    const text =
+      "We need a Contact form. Users expect single sign-on via Okta before rollout.";
+    const analysis = runRuleOnlyFallback(text);
+    let state = briefReducer(initialWorkspaceState, {
+      type: "SET_ANALYSIS",
+      analysis,
+    });
+
+    const uncoveredBefore = state.analysis!.uncoveredSentences ?? [];
+    expect(uncoveredBefore.length).toBeGreaterThan(0);
+    const target = uncoveredBefore[0];
+
+    state = briefReducer(state, {
+      type: "ADD_ITEM_FROM_UNCOVERED",
+      fieldId: "technical_constraints",
+      text: target.text,
+      start: target.start,
+      end: target.end,
+    });
+
+    expect(state.analysis!.fields.technical_constraints.status).toBe("confirmed");
+    expect(
+      (state.analysis!.uncoveredSentences ?? []).some(
+        (u) => u.start === target.start && u.end === target.end
+      )
+    ).toBe(false);
+
+    state = briefReducer(state, {
+      type: "SET_EMAIL_PREFS",
+      tone: "concise",
+    });
+    const email = formatClientQuestionsEmail(
+      state.analysis!,
+      "plain",
+      state.questionScope,
+      {
+        tone: state.emailTone,
+        opening: state.emailOpening,
+        closing: state.emailClosing,
+      }
+    );
+    expect(email).toContain("Before finalizing scope and timeline");
+  });
 });

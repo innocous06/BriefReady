@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
+  clampSurrogateRange,
+  evidenceSupportsClaim,
   sliceContextClause,
+  splitsSurrogate,
   verifyQuoteInMaskedText,
 } from "@/lib/engine/verifier";
 
@@ -17,6 +20,57 @@ describe("verifier", () => {
 
     const badFuzzy = verifyQuoteInMaskedText(masked, "5 pages live 10 May");
     expect(badFuzzy).toBeNull();
+  });
+
+  it("matches smart quotes, en/em dashes, ellipsis, and NBSP via CHAR_MAP and maps back to exact raw offsets", () => {
+    const formatted =
+      "We don\u2019t need \u201Cblog\u201D\u00A0\u2014 launch\u2026 May\u201310";
+
+    const quoteMatch = verifyQuoteInMaskedText(
+      formatted,
+      'don\'t need "blog" - launch... May-10'
+    );
+    expect(quoteMatch).not.toBeNull();
+    expect(formatted.slice(quoteMatch!.start, quoteMatch!.end)).toBe(
+      "don\u2019t need \u201Cblog\u201D\u00A0\u2014 launch\u2026 May\u201310"
+    );
+
+    const blogOnly = verifyQuoteInMaskedText(formatted, '"blog"');
+    expect(blogOnly).not.toBeNull();
+    expect(blogOnly!.matchedText).toBe("\u201Cblog\u201D");
+  });
+
+  it("guards UTF-16 emoji surrogate pairs against split slices", () => {
+    const rocket = String.fromCodePoint(0x1f680);
+    const text = `Launch ${rocket} site by May 10`;
+    const emojiStart = text.indexOf(rocket);
+    expect(splitsSurrogate(text, emojiStart + 1, emojiStart + 4)).toBe(true);
+    expect(splitsSurrogate(text, emojiStart, emojiStart + 2)).toBe(false);
+
+    const clamped = clampSurrogateRange(text, emojiStart + 1, emojiStart + 2);
+    expect(splitsSurrogate(text, clamped.start, clamped.end)).toBe(false);
+    expect(text.slice(clamped.start, clamped.end)).toBe(rocket);
+
+    const matched = verifyQuoteInMaskedText(text, `Launch ${rocket} site`);
+    expect(matched).not.toBeNull();
+    expect(matched!.matchedText).toBe(`Launch ${rocket} site`);
+  });
+
+  it("blocks trivial stopword/pronoun-only citations unless lexical/numeric overlap or >= 8 words", () => {
+    expect(evidenceSupportsClaim("Fixed $3,000 budget", "we")).toBe(false);
+    expect(evidenceSupportsClaim("Booking calendar", "it")).toBe(false);
+    expect(evidenceSupportsClaim("Landing page", "this")).toBe(false);
+    expect(evidenceSupportsClaim("CMS setup", "yes")).toBe(false);
+
+    expect(evidenceSupportsClaim("WordPress CMS", "WordPress")).toBe(true);
+    expect(evidenceSupportsClaim("2 revisions", "2")).toBe(true);
+    expect(
+      evidenceSupportsClaim(
+        "Client approval flow",
+        "we are sure that we will do it"
+      )
+    ).toBe(true);
+    expect(evidenceSupportsClaim("Site link", "[URL_1]")).toBe(true);
   });
 
   it("disambiguates duplicate substrings using claimedRanges", () => {

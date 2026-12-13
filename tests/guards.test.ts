@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { maskPII } from "@/lib/engine/masker";
+import { scanMaskedText } from "@/lib/engine/scanner";
 import { evaluateSafetyGuards } from "@/lib/engine/guards";
 import type { RawExtractionItem } from "@/lib/types/brief";
 
@@ -281,5 +282,144 @@ describe("safety guards", () => {
     expect(fields.budget.status).toBe("missing");
     expect(fields.deadline.status).toBe("missing");
     expect(fields.core_features.status).toBe("confirmed");
+  });
+
+  it("isolates 'with no checkout' from '3 pages' while keeping pre-'with' verb negation across 'with'", () => {
+    const text =
+      "Need 3 pages with no checkout. We don't want it built with Webflow.";
+    const { maskedText, replacements } = maskPII(text);
+
+    const rawItems: RawExtractionItem[] = [
+      {
+        fieldId: "pages_sections",
+        value: "3 pages",
+        polarity: "include",
+        proposedStatus: "confirmed",
+        evidenceSpan: "3 pages",
+      },
+      {
+        fieldId: "core_features",
+        value: "checkout",
+        polarity: "include",
+        proposedStatus: "confirmed",
+        evidenceSpan: "checkout",
+      },
+      {
+        fieldId: "technical_constraints",
+        value: "Webflow",
+        polarity: "include",
+        proposedStatus: "confirmed",
+        evidenceSpan: "Webflow",
+      },
+    ];
+
+    const fields = evaluateSafetyGuards(text, maskedText, replacements, rawItems);
+    expect(fields.pages_sections.status).toBe("confirmed");
+    expect(fields.core_features.status).toBe("unclear");
+    expect(fields.core_features.items[0].flags).toContain("check_negation:no");
+    expect(fields.technical_constraints.status).toBe("unclear");
+    expect(fields.technical_constraints.items[0].flags).toContain(
+      "check_negation:don't"
+    );
+  });
+
+  it("downgrades R03-style product-concept extractions under pages_sections without explicit page/section nouns", () => {
+    const text =
+      "Building a rental marketplace for camera gear in Austin. Waitlist landing page for creators.";
+    const { maskedText, replacements } = maskPII(text);
+
+    const r03Bad = evaluateSafetyGuards(text, maskedText, replacements, [
+      {
+        fieldId: "pages_sections",
+        value: "rental marketplace for camera gear",
+        polarity: "include",
+        proposedStatus: "confirmed",
+        evidenceSpan: "rental marketplace for camera gear",
+      },
+    ]);
+    expect(r03Bad.pages_sections.status).toBe("unclear");
+    expect(r03Bad.pages_sections.items[0].flags).toContain(
+      "scope_too_broad:pages_sections"
+    );
+
+    const r02Valid = evaluateSafetyGuards(text, maskedText, replacements, [
+      {
+        fieldId: "pages_sections",
+        value: "Waitlist landing page for creators",
+        polarity: "include",
+        proposedStatus: "confirmed",
+        evidenceSpan: "Waitlist landing page for creators",
+      },
+    ]);
+    expect(r02Valid.pages_sections.status).toBe("confirmed");
+  });
+
+  it("flags positive-vs-negated core capability contradictions and blocks trivial stopword citations", () => {
+    const text =
+      "We need Stripe checkout on pricing. Actually no checkout needed for MVP. Yes budget approved.";
+    const { maskedText, replacements } = maskPII(text);
+
+    const fields = evaluateSafetyGuards(text, maskedText, replacements, [
+      {
+        fieldId: "core_features",
+        value: "Stripe checkout",
+        polarity: "include",
+        proposedStatus: "confirmed",
+        evidenceSpan: "Stripe checkout",
+      },
+      {
+        fieldId: "core_features",
+        value: "No checkout",
+        polarity: "exclude",
+        proposedStatus: "unclear",
+        evidenceSpan: "no checkout",
+      },
+      {
+        fieldId: "budget",
+        value: "$5,000 budget",
+        polarity: "include",
+        proposedStatus: "confirmed",
+        evidenceSpan: "Yes",
+      },
+    ]);
+
+    expect(fields.core_features.status).toBe("contradiction");
+    expect(fields.core_features.items[0].flags).toContain(
+      "conflicting_capability:checkout"
+    );
+    expect(fields.budget.status).toBe("unclear");
+    expect(fields.budget.items[0].flags).toContain("weak_evidence_citation");
+  });
+
+  it("flags causal asset-date >= launch-date contradictions while leaving R04 valid ordering clean", () => {
+    const impossible =
+      "Launch on 2026-10-10. Marketing won't deliver final copy until 2026-10-15.";
+    const { maskedText, replacements } = maskPII(impossible);
+    const fields = evaluateSafetyGuards(
+      impossible,
+      maskedText,
+      replacements,
+      [
+        {
+          fieldId: "deadline",
+          value: "2026-10-10",
+          polarity: "include",
+          proposedStatus: "confirmed",
+          evidenceSpan: "2026-10-10",
+        },
+        {
+          fieldId: "content_provider",
+          value: "Copy by 2026-10-15",
+          polarity: "include",
+          proposedStatus: "unclear",
+          evidenceSpan: "2026-10-15",
+        },
+      ],
+      { scanHints: scanMaskedText(maskedText) }
+    );
+
+    expect(fields.deadline.status).toBe("contradiction");
+    expect(fields.deadline.items[0].flags).toContain("causal_schedule_conflict");
+    expect(fields.content_provider.status).toBe("contradiction");
   });
 });

@@ -1,5 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { resetRateLimiter } from "@/lib/ai/rateLimit";
+import {
+  extractBriefWithGemini,
+  repairJsonOutput,
+} from "@/lib/ai/gemini";
 import { analyzeRequest } from "@/lib/engine/analyzeClient";
 
 const mockCreate = vi.fn();
@@ -110,7 +114,7 @@ describe("POST /api/analyze", () => {
       output_text: JSON.stringify({ items: [] }),
     });
 
-    const expanded = "   " + "a".repeat(5010);
+    const expanded = "   " + "word ".repeat(1002);
     const res = await POST(makeRequest({ maskedText: expanded }));
 
     expect(res.status).toBe(200);
@@ -195,11 +199,15 @@ describe("POST /api/analyze", () => {
 
     const ip = "198.51.100.42";
     for (let i = 0; i < 20; i += 1) {
-      const ok = await POST(makeRequest({ maskedText: "Hello" }, ip));
+      const ok = await POST(
+        makeRequest({ maskedText: "We need 5 pages." }, ip)
+      );
       expect(ok.status).toBe(200);
     }
 
-    const blocked = await POST(makeRequest({ maskedText: "Hello" }, ip));
+    const blocked = await POST(
+      makeRequest({ maskedText: "We need 5 pages." }, ip)
+    );
     expect(blocked.status).toBe(429);
     const json = (await blocked.json()) as {
       error: string;
@@ -264,14 +272,14 @@ describe("POST /api/analyze", () => {
         headers: {
           "Content-Type": "application/json",
           "cf-connecting-ip": "203.0.113.55",
-          "x-gemini-api-key": "AIzaTesterCustomKey12345",
+          "x-gemini-api-key": "custom-tester-key-12345",
         },
         body: JSON.stringify({ maskedText: "Launch by May 10." }),
       })
     );
     expect(ok.status).toBe(200);
     expect(mockConstruct).toHaveBeenCalledWith({
-      apiKey: "AIzaTesterCustomKey12345",
+      apiKey: "custom-tester-key-12345",
     });
 
     const bad = await POST(
@@ -321,5 +329,124 @@ describe("POST /api/analyze", () => {
       fetchFn: fakeFetch as typeof fetch,
     });
     expect(seenHeaders["x-gemini-api-key"]).toBeUndefined();
+  });
+
+  it("rejects non-project input in both analyzeRequest and POST /api/analyze before calling Gemini", async () => {
+    const fakeFetch = vi.fn();
+    await expect(
+      analyzeRequest("asdf qwer zxcv uiop", {
+        fetchFn: fakeFetch as typeof fetch,
+      })
+    ).rejects.toThrow(/keyboard-mash|nonsensical/i);
+    expect(fakeFetch).not.toHaveBeenCalled();
+
+    const routeMash = await POST(
+      makeRequest({ maskedText: "asdf qwer zxcv uiop" })
+    );
+    expect(routeMash.status).toBe(400);
+    expect(mockCreate).not.toHaveBeenCalled();
+
+    const routeShort = await POST(
+      makeRequest({ maskedText: "Website soon" })
+    );
+    expect(routeShort.status).toBe(400);
+    expect(mockCreate).not.toHaveBeenCalled();
+  });
+
+  it("repairs <think> tags, trailing commas, and unclosed JSON containers before Zod validation", () => {
+    const dirty = `<think>Reasoning about scope...</think>
+\`\`\`json
+{
+  "items": [
+    {
+      "fieldId": "budget",
+      "value": "$3,000",
+      "polarity": "include",
+      "proposedStatus": "confirmed",
+      "evidenceSpan": "$3,000",
+    },
+  ]
+`;
+    const repaired = repairJsonOutput(dirty) as {
+      items: Array<{ fieldId: string; evidenceSpan: string }>;
+    };
+    expect(repaired.items).toHaveLength(1);
+    expect(repaired.items[0].fieldId).toBe("budget");
+    expect(repaired.items[0].evidenceSpan).toBe("$3,000");
+  });
+
+  it("skips schema repair retry when less than 50% of timeout budget remains", async () => {
+    mockCreate.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          setTimeout(() => {
+            resolve({ output_text: "{not-valid-json" });
+          }, 120);
+        })
+    );
+
+    await expect(
+      extractBriefWithGemini(
+        "Need 5 pages by May 10.",
+        [],
+        "test-key",
+        undefined,
+        200
+      )
+    ).rejects.toThrow(/schema validation/i);
+
+    expect(mockCreate).toHaveBeenCalledTimes(1);
+  });
+
+  it("retries once when Gemini returns 0 items on a message with >= 2 concrete scanHints and triggers recoverable fallback if still empty", async () => {
+    const hints = [
+      {
+        type: "number" as const,
+        text: "5 pages",
+        start: 8,
+        end: 15,
+        fieldId: "pages_sections" as const,
+      },
+      {
+        type: "money" as const,
+        text: "$3,500",
+        start: 28,
+        end: 34,
+        fieldId: "budget" as const,
+      },
+    ];
+
+    mockCreate
+      .mockResolvedValueOnce({ output_text: JSON.stringify({ items: [] }) })
+      .mockResolvedValueOnce({ output_text: JSON.stringify({ items: [] }) });
+
+    const res = await POST(
+      makeRequest({
+        maskedText: "We need 5 pages on a budget of $3,500.",
+        scanHints: hints,
+      })
+    );
+
+    expect(res.status).toBe(502);
+    expect(mockCreate).toHaveBeenCalledTimes(2);
+    const json = (await res.json()) as {
+      error: string;
+      fallbackRecommended: boolean;
+    };
+    expect(json.error).toBe("empty_ai_output");
+    expect(json.fallbackRecommended).toBe(true);
+
+    const clientResult = await analyzeRequest(
+      "We need 5 pages on a budget of $3,500.",
+      {
+        fetchFn: (async () =>
+          new Response(JSON.stringify(json), {
+            status: 502,
+          })) as typeof fetch,
+      }
+    );
+    expect(clientResult.analysis.mode).toBe("fallback");
+    expect(clientResult.fallbackReason).toBe("empty_ai_output");
+    expect(clientResult.analysis.fields.budget.status).toBe("confirmed");
   });
 });

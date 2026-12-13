@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { ScanHintSchema } from "@/lib/types/brief";
+import { detectNonProjectInput } from "@/lib/engine/inputQuality";
 import {
   extractBriefWithGemini,
   GeminiAnalysisError,
@@ -53,6 +54,18 @@ export async function POST(request: Request) {
     );
   }
 
+  const inputQuality = detectNonProjectInput(parsed.data.maskedText);
+  if (inputQuality.rejected) {
+    return NextResponse.json(
+      {
+        error: "invalid_request",
+        details: inputQuality.reason ?? "Non-project input rejected",
+        fallbackRecommended: false,
+      },
+      { status: 400 }
+    );
+  }
+
   const rawCustomKey = request.headers.get("x-gemini-api-key")?.trim();
   if (rawCustomKey && !CUSTOM_KEY_PATTERN.test(rawCustomKey)) {
     return NextResponse.json(
@@ -72,6 +85,15 @@ export async function POST(request: Request) {
       rawCustomKey || undefined,
       parsed.data.maskedPriorContext
     );
+    const concreteHintCount = (parsed.data.scanHints ?? []).filter(
+      (h) => h.type !== "vague_term"
+    ).length;
+    if (items.length === 0 && concreteHintCount >= 2) {
+      return NextResponse.json(
+        { error: "empty_ai_output", fallbackRecommended: true },
+        { status: 502 }
+      );
+    }
     return NextResponse.json({ items }, { status: 200 });
   } catch (err) {
     if (err instanceof GeminiAnalysisError) {
