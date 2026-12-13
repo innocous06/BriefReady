@@ -19,7 +19,7 @@
 
 **Live Deployment:** [`https://briefready.imocous.workers.dev`](https://briefready.imocous.workers.dev)
 
-**Routes:** Editorial landing page at `/` ([`IntroLoader`](components/IntroLoader.tsx), scroll-parallax [`ParallaxRidges`](components/ParallaxRidges.tsx) hero, Instant-Start Composer handing off via `sessionStorage`) -> interactive scope workspace at `/workspace`.
+**Routes:** Editorial landing page at `/`  -> interactive scope workspace at `/workspace`.
 
 <br />
 
@@ -41,22 +41,6 @@
 ## Problem
 
 Freelancers and small teams often receive unstructured project requests over email, WhatsApp, or DMs that omit page counts, feature scope, content ownership, deadlines, or acceptance criteria. General-purpose chatbots silently invent missing details and present assumptions in the same confident tone as client-stated facts. BriefReady keeps the client's original wording visible and separates confirmed facts from vague wording, exclusions, contradictions, and unresolved decisions before quoting.
-
----
-
-## Architecture — Pipeline Overview
-
-```mermaid
-flowchart LR
-    A["Landing Intake (/)<br/>5,000-char request + 2,000-char Prior Context<br/>detectNonProjectInput()"] --> B["Reversible PII Masking<br/>maskPII (emails, phones, URLs)<br/>splitsSurrogate"]
-    B --> C["Browser Rule Scan<br/>scanMaskedText<br/>regex + chrono-node hints"]
-    C -->|"Cloud Path (POST /api/analyze)"| D["Structured Extraction<br/>gemini-3.5-flash-lite<br/>store: false · thinking_level: minimal"]
-    C -->|"Local Fallback Path"| E["Rule-Only Fallback<br/>runRuleOnlyFallback<br/>100% local"]
-    D --> F["Deterministic Guards<br/>evaluateSafetyGuards<br/>quote, negation, conflict & injection checks"]
-    E --> F
-    F --> G["Interactive Scope Redliner (/workspace)<br/>slice[start..end] proof · Risk/Decide · gapChips<br/>Client Email · .json & Print/PDF export"]
-```
-
 ---
 
 ## How It Works & Key Features
