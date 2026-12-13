@@ -7,7 +7,7 @@ Team: AXILLA
 | Component | Package / Version | Purpose |
 | :--- | :--- | :--- |
 | Framework & Language | `next` (`16.4.6`), `react` (`19.3.1`), `react-dom` (`19.3.1`), `typescript` (`^5`) | App Router frontend and API route handler |
-| Styling & UI | `tailwindcss` (`4.3.3`), `@tailwindcss/turbopack` (`4.3.3`), `tw-animate-css` (`^1.4.0`), `shadcn` (`^4.24.1`), `@base-ui/react` (`^1.9.0`), `class-variance-authority` (`^0.7.1`), `cn` (`^0.5.2`), `lucide-react` (`^1.89.0`) | Accessible UI primitives, icons, and split-screen redliner layout |
+| Styling & UI | `tailwindcss` (`4.3.3`), `@tailwindcss/turbopack` (`4.3.3`), `tw-animate-css` (`^1.4.0`), `shadcn` (`^4.24.1`), `@base-ui/react` (`^1.9.0`), `class-variance-authority` (`^0.7.1`), `cn` (`^0.5.2`), `lucide-react` (`^1.89.0`), `framer-motion` (`^15.0.2`), `sonner` (`^2.0.8`), `next/font/google` (`Fraunces`, `DM Sans`, `Fira Code`) | Editorial UI primitives, typography, motion, toast notifications, icons, and responsive redliner layout |
 | Schema Validation | `zod` (`^4.6.7`) | Strict runtime validation of request payloads and AI JSON responses |
 | NLP & Date Parsing | `chrono-node` (`^2.10.3`), `compromise` (`^14.21.0`) | Deterministic date offset hints and browser-side fallback noun/money extraction |
 | AI SDK | `@google/genai` (`^3.9.0`) | Interactions API client for structured JSON extraction |
@@ -21,10 +21,10 @@ Team: AXILLA
 
 ## 3. AI Coding & Architecture Assistants
 
-- **Antigravity:** Used during Round 2 implementation for project scaffolding, TypeScript module implementation, UI wiring, and Vitest test authoring, with all code reviewed and tested against the 47-test Vitest suite by the team.
+- **Antigravity:** Used during Round 2 implementation for project scaffolding, TypeScript module implementation, UI wiring (`/` landing page and `/workspace` scope redliner), and Vitest test authoring, with all code reviewed and tested against the 72-test Vitest suite (13 test files) by the team.
 - **Gemini:** Used during Round 1 planning and architecture review.
 
 ## 4. Deployment Shift Note (Vercel -> Cloudflare Workers)
 
-- The Round 1 plan listed Vercel for hosting. In Round 2, deployment was shifted to Cloudflare Workers using `@opennextjs/cloudflare` and `wrangler`.
+- The Round 1 plan listed Vercel for hosting. In Round 2, deployment was shifted to Cloudflare Workers (`https://briefready.imocous.workers.dev`) using `@opennextjs/cloudflare` and `wrangler`.
 - To stay within Cloudflare Workers Free CPU limits (10 ms CPU/request), all deterministic PII masking, `chrono-node` / regex scanning, quote verification, clause slicing, safety guards, readiness math, and the `compromise`-backed rule-only fallback run 100% client-side in the browser.

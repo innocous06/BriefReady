@@ -2,7 +2,8 @@
 
 Scope redliner prototype for freelancers and small agencies (Team AXILLA, TryHackingMe Round 2).
 
-- **Live Deployment:** `[ADD CLOUDFLARE WORKERS URL]`
+- **Live Deployment:** [https://briefready.imocous.workers.dev](https://briefready.imocous.workers.dev)
+- **Routes:** Editorial landing page at `/` ([`IntroLoader`](components/IntroLoader.tsx), scroll-parallax [`ParallaxRidges`](components/ParallaxRidges.tsx) hero, Instant-Start Composer handing off via `sessionStorage`) -> interactive scope workspace at `/workspace`.
 - **Core Invariant:** The AI may suggest. Deterministic code checks grounding and safety. The human signs off.
 
 ## Problem
@@ -54,21 +55,22 @@ npm run preview:cf
 
 ## How It Works & Key Features
 
-1. **Reversible PII Masking (`maskPII`):** Masks emails, phones, and URLs in the browser across the 5,000-char request and optional 2,000-char Prior Context box.
-2. **Browser Rule Scan (`scanMaskedText`):** Runs regex and `chrono-node` hints before calling `POST /api/analyze`.
-3. **Structured Extraction (`gemini-3.5-flash-lite`):** Uses `store: false`, `thinking_level: "minimal"` (Free API tier; Paid tier for production), Zod validation, retries, and an optional session-only `x-gemini-api-key` header override.
-4. **Deterministic Guards (`evaluateSafetyGuards`):** Verifies quotes verbatim in primary `maskedText` and enforces vague-term, negation, third-party, prompt-injection, and contradiction checks.
-5. **Interactive Scope Redliner:** Sticky columns with window scroll, auto-collapsing input bar, Light/Dark modes, Out of Scope separation, `Full Intake` vs. `This Message Only` toggle, and `Already settled (N/A)`.
-6. **Rule-Only Fallback (`runRuleOnlyFallback`):** Runs 100% locally through `evaluateSafetyGuards()`; confirms only strictly anchored zero-flag facts (`budget`, launch `deadline`, `revisions`, `post_launch_support`) while keeping other hits `"detected_needs_review"` with 1-click `"Confirm All Clean Hits"`.
+1. **Landing Intake & Workspace (`/`, `/workspace`):** Single-page `/` composer captures messy client text + project type and hands off (`briefready_pending_intake`) straight into `/workspace` with auto-analysis, `.txt`/`.md` file drag-and-drop (explicitly flagging >5,000-char inputs without silent truncation), and upfront `detectNonProjectInput()` rejection.
+2. **Reversible PII Masking (`maskPII`):** Masks emails, phones, and URLs with surrogate-safe offsets (`splitsSurrogate`) in the browser across the 5,000-char request and optional 2,000-char Prior Context box.
+3. **Browser Rule Scan (`scanMaskedText`):** Runs regex and `chrono-node` hints before calling `POST /api/analyze`.
+4. **Structured Extraction (`gemini-3.5-flash-lite`):** Uses `store: false`, `thinking_level: "minimal"` (Free API tier; Paid tier for production), `<think>`/truncated JSON repair + 50%-budget retry gate, an empty-extraction guard (`empty_ai_output` when `0` items are returned on `>= 2` concrete scan hints), and an optional session-only `x-gemini-api-key` header override.
+5. **Deterministic Guards (`evaluateSafetyGuards`):** Index-mapped smart-quote normalization (`CHAR_MAP` + `map[i]`), verbatim quote verification in primary `maskedText`, clause-local directional negation split, weak-citation blocking, broad `pages_sections` guard, causal asset-vs-launch schedule conflict checks, prompt-injection stripping, and single-cardinality contradiction checks.
+6. **Interactive Scope Redliner:** Single anchored bottom inspector bar with `slice[start..end]` proof and plain-English `Risk:` / `Decide:` callouts (`flagCallouts`), responsive 2-column desktop dock (`>= 1280px`), `Show unmapped` sentence scanner, opt-in `Usually Needed` `gapChips`, clickable Readiness filters, Light/Dark modes, Out of Scope separation, `Full Intake` vs. `This Message Only` toggle, `Focus (1-by-1)` + email tone/opening/closing controls, `.json` + Print/PDF exports, and clipboard fallback modal.
+7. **Rule-Only Fallback (`runRuleOnlyFallback`):** Runs 100% locally through `evaluateSafetyGuards()`; confirms only strictly anchored zero-flag facts (`budget`, launch `deadline`, `revisions`, `post_launch_support`) while keeping other hits `"detected_needs_review"` with 1-click `"Confirm All Clean Hits"`.
 
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the 9-step pipeline, offset mapping, and Free-tier privacy mitigations.
 
 ## Verification & Recorded Results
 
-- **Unit test suite (`npm test`):** `9` test files, `47` tests passing via Vitest covering PII masking/unmasking, `chrono-node` + regex scanning, exact quote verification, newline isolation, prompt-injection & safety guards, contradiction resolution, strict fallback anchoring & batch confirm, reducer state transitions, question scope filtering, `maskedPriorContext`, highlight segmenting, and `/api/analyze` route validation/retry/custom-key header/rate-limiting.
+- **Unit test suite (`npm test`):** `13` test files, `72` tests passing via Vitest covering PII masking/unmasking + UTF-16 surrogate checks, index-mapped smart quotes + weak citations, `detectNonProjectInput()`, `chrono-node` + regex scanning, newline isolation, prompt-injection & safety guards (`pages_sections` concept guard, capability conflicts, causal asset-vs-launch checks), uncovered sentence scanning, `flagCallouts` Risk/Decide map, opt-in `gapChips`, contradiction resolution, strict fallback anchoring & batch confirm, reducer state transitions (`RESTORE_ITEM_VALUE`, unmapped promotion, email tones), question scope filtering, highlight segmenting, and `/api/analyze` route validation/JSON repair/50%-budget retry/`empty_ai_output` fallback/custom-key header/rate-limiting.
 - **12-request synthetic evaluation (`npm run eval -- --verbose`):**
-  - `fallback` (`runRuleOnlyFallback`): False Confirmation Rate `0.0%` (`0/104`), Missing-Field Recall `97.5%` (`79/81`), Guard Trap Block Rate `100.0%` (`22/22`), Avg Latency `38.09 ms`.
-  - `hybrid` (`gemini-3.5-flash-lite`, `thinking_level: "minimal"`): False Confirmation Rate `1.0%` (`1/104`), Missing-Field Recall `98.8%` (`80/81`), Guard Trap Block Rate `100.0%` (`22/22`), Avg Latency `16703.90 ms` (Free API tier variance).
+  - `fallback` (`runRuleOnlyFallback`): False Confirmation Rate `0.0%` (`0/104`), Missing-Field Recall `97.5%` (`79/81`), Guard Trap Block Rate `100.0%` (`22/22`), Avg Latency `14.37 ms`.
+  - `hybrid` (`gemini-3.5-flash-lite`, `thinking_level: "minimal"`): False Confirmation Rate `0.0%` (`0/104`), Missing-Field Recall `100.0%` (`81/81`), Guard Trap Block Rate `100.0%` (`22/22`), Avg Latency `1426.60 ms - 4237.24 ms` across clean runs (see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for Free-tier omission variance).
   - General Chatbot Baseline row is pending manual execution (see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)).
 
 ## Bug Log & User Testing
