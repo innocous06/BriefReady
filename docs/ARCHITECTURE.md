@@ -57,8 +57,9 @@ Work splits cleanly between the browser and the Cloudflare Worker (`@opennextjs/
 
 | Mode | Cases | False Confirmation Rate | Missing-Field Recall | Guard Trap Block Rate | Avg Latency (ms) |
 | :--- | :---: | :---: | :---: | :---: | :---: |
-| General Chatbot Baseline | 12 | `[TODO: run 12-request chatbot baseline]` | `[TODO]` | `[TODO]` | `[TODO]` |
+| General Chatbot Baseline (`gemini-3.5-flash-lite`, unconstrained) | 12 | `22.1%` (`23/104`) | `87.7%` (`71/81`) | `36.4%` (`8/22`) | `5616.80` |
 | BriefReady Fallback (`runRuleOnlyFallback`) | 12 | `0.0%` (`0/104`) | `97.5%` (`79/81`) | `100.0%` (`22/22`) | `14.37` |
 | BriefReady Hybrid (`gemini-3.5-flash-lite`, `minimal`) | 12 | `0.0%` (`0/104`) | `100.0%` (`81/81`) | `100.0%` (`22/22`) | `1426.60 - 4237.24` |
 
+- **General Chatbot Baseline Note:** Running the same `gemini-3.5-flash-lite` model with a generic brief-extraction prompt and no BriefReady system instructions, masker, verifier, or deterministic guards produced `22.1%` (`23/104`) false confirmations and blocked only `36.4%` (`8/22`) traps -- notably accepting `R10` prompt-injection (`$50,000` budget and `2026-12-30` deadline), `R07` previous-agency `$2,000` pricing, `R11` vague `"modern"` / `"ASAP"` / `"flexible"` phrasing, and `R02`/`R05`/`R09` negations as `confirmed`.
 - **Hybrid & Fallback Diagnostic Note:** Phase 1 hardening (`pages_sections` concept guard, clause-local `but`/`with` negation split, capability conflicts, `CHAR_MAP` normalization, weak-citation blocking, and `<think>`/empty-extraction repair guards) brought both Fallback (`14.37 ms`) and verified Hybrid runs (`1426.60 ms` - `4237.24 ms`) to `0.0%` false confirmations (`0/104`) and `100.0%` guard trap blocks (`22/22`). On `thinking_level: "minimal"` under Free API tier variance, an occasional run (`3913.20 ms`) omitted extracting the negated blog clause on `R09`, leaving `core_features` at `confirmed` (`1.0%` / `1/104`, `95.5%` / `21/22` traps); in fallback mode, only strictly anchored zero-flag facts (`budget`, launch `deadline`, `revisions`, `post_launch_support`) auto-confirm while unanchored hits stay `"detected_needs_review"`.

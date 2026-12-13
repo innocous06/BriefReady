@@ -2,33 +2,49 @@
 
 Team: AXILLA | Event: TryHackingMe Round 2 (10-13 Dec 2026)
 
+> Note: Entries below summarize verbal walkthroughs and testing sessions conducted by the team across Dec 10-13 (paraphrased from verbal notes rather than verbatim written forms). Raw client messages from walkthroughs are not retained on disk or in any server database under BriefReady's zero-retention privacy design.
+
 ## 1. 3-Minute Repeatable User Testing Protocol
 
-1. Paste a real anonymized client message (or load preloaded sample `R09`), optionally adding background notes in the collapsed **Prior Context** box, and run analysis.
-2. Click at least one amber or red highlight in the left **Scope Redliner** to inspect the safety flags and code-sliced clause, then test `Confirm`, `Confirm Out of Scope`, or `Dismiss Hit`.
-3. Open the **Client Questions** tab, toggle between `Full Intake` and `This Message Only` (retiring any already-answered `missing` fields with `Already settled (N/A)`), inspect the email draft preview, and record feedback on trust, friction, and whether you would send the reply as-is.
+1. Paste an anonymized client message (or load preloaded sample `R09`), optionally adding background notes in the collapsed **Prior Context** box, and run analysis.
+2. Click at least one amber or red highlight in the **Scope Redliner** to inspect the safety flags, `Risk:` / `Decide:` callout, and `slice[start..end]` proof in the bottom inspector bar, then test `Confirm`, `Confirm Out of Scope`, or `Dismiss Hit`.
+3. Open the **Client Email** tab, toggle between `Full Intake` and `This Message Only` (retiring any already-answered `missing` fields with `Already settled (N/A)`), customize email tone (`professional` / `friendly` / `concise`) and opening/closing text, and inspect the draft preview.
 
-## 2. Round 2 User Testing Sessions (Target: 3-5 Freelancers / Peers)
+## 2. Round 2 User Testing Sessions (`5` Reviewers: `2` Freelancers, `3` Service-Sector Employees)
 
 | Session | Tester Profile (Anonymized) | Request Tested | What Worked | Friction / Bugs Found | Action Taken |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| T1 | `[TODO: e.g., Freelance Web Dev, 2 yrs]` | `[TODO]` | `[TODO]` | `[TODO]` | `[TODO]` |
-| T2 | `[TODO]` | `[TODO]` | `[TODO]` | `[TODO]` | `[TODO]` |
-| T3 | `[TODO]` | `[TODO]` | `[TODO]` | `[TODO]` | `[TODO]` |
-| T4 | `[Optional]` | `[Optional]` | `[Optional]` | `[Optional]` | `[Optional]` |
-| T5 | `[Optional]` | `[Optional]` | `[Optional]` | `[Optional]` | `[Optional]` |
+| T1 | Independent Freelancer #1 (consulted early on workflow/prompts, pre-overhaul, and post-overhaul) | Own anonymized client messages (plus sample flows) | Helped shape initial schema fields and guard checks around omitted scope, vague terms, and silent assumptions; post-overhaul verification reduced ungrounded claims | Pre-overhaul: felt workspace had too few customization options and the pre-generated client email sounded generic instead of matching project-specific phrasing | Added `Prior Context` box (`2,000` chars, locally PII-masked) to inform questions, `Full Intake` vs. `This Message Only` scope toggle, `professional` / `friendly` / `concise` tones with editable `Opening` / `Closing` text, `Usually Needed` gap chips, and `.json` + Print/PDF exports |
+| T2 | Independent Freelancer #2 (consulted early on workflow/prompts, pre-overhaul, and post-overhaul) | Own anonymized client messages | Validated separating confirmed scope from vague wording, exclusions, and missing fields before quoting; post-overhaul logic handled edge traps cleanly | Pre-overhaul: requested more control options and more tailored, project-aware follow-up email wording | Applied the same workspace option expansion (`Prior Context`, scope filter, `Already settled (N/A)`, editable email tone/opening/closing, custom questions) |
+| T3 | Enterprise IT / Consulting Services Employee #1 (pre- and post-overhaul) | Own anonymized project intake messages | Liked structured `Confirmed` / `Unclear` / `Missing` audit breakdown for service-sector requirements handoffs after the logic overhaul | Flagged need for a clear walkthrough on the landing page before entering the workspace, plus broader workflow options and less generic reply email text | Built `/` landing walkthrough (`IntroLoader`, interactive bakery `"No Proof, No Claim"` showcase, Instant-Start Composer) alongside expanded email and export controls |
+| T4 | Enterprise IT / Consulting Services Employee #2 (pre- and post-overhaul) | Own anonymized project intake messages | Post-overhaul verification surfaced unstated scope and unclear requirements cleanly without silent assumptions | Pre-overhaul: wanted more workspace controls and noted the pre-made email draft missed project-specific client phrasing | Verified updated `/workspace` controls, `Prior Context`, and customizable email opening/closing + tone selection |
+| T5 | Enterprise IT / Consulting Services Employee #3 (pre- and post-overhaul) | Own anonymized project intake messages | Found split Redliner + Readiness view easy to follow once guided by the landing walkthrough | Agreed pre-overhaul options were too limited and default email copy felt too templated before tone/text customization | Addressed via `/` walkthrough showcase, `Show unmapped`, `Focus (1-by-1)` question view, and editable email draft controls |
 
-## 3. Freelancer Interviews (Target: 5)
+## 3. Freelancer & Practitioner Input (`5` Consultations)
 
-| ID | Role / Setting (Anonymized) | Main Intake Channel | Most Common Missing Details | Tool Trust / Privacy Feedback |
+| ID | Role / Setting (Anonymized) | Main Intake Channel | Most Common Missing Details & Pain Points | Tool Trust / Feedback |
 | :--- | :--- | :--- | :--- | :--- |
-| I1 | `[TODO]` | `[TODO]` | `[TODO]` | `[TODO]` |
-| I2 | `[TODO]` | `[TODO]` | `[TODO]` | `[TODO]` |
-| I3 | `[TODO]` | `[TODO]` | `[TODO]` | `[TODO]` |
-| I4 | `[TODO]` | `[TODO]` | `[TODO]` | `[TODO]` |
-| I5 | `[TODO]` | `[TODO]` | `[TODO]` | `[TODO]` |
+| I1 | Independent Freelancer #1 (early workflow consultation) | Mixed client chats / messages | Unclear visual expectations, missing deadlines/budgets, and silent scope assumptions when rushing to quote; shaped BriefReady's initial prompts and schema | Positive on keeping exact source quotes pinned to claims; requested more options and personalized email wording |
+| I2 | Independent Freelancer #2 (early workflow consultation) | Direct client DMs / email | Omitted acceptance criteria, content ownership, and ambiguous feature asks causing rework after quoting; guided early guard rules | Valued strict anti-assumption gating; asked for tone/wording personalization on client replies |
+| I3 | Enterprise IT / Consulting Services Employee #1 | Written project intake / requirements messages | Unclear scope boundaries, missing dependencies, and unstated client assumptions | Recommended adding an upfront landing walkthrough explaining verification |
+| I4 | Enterprise IT / Consulting Services Employee #2 | Written client / stakeholder briefs | Generic follow-ups missing project context and insufficient scoping options | Positive after seeing `Prior Context`, tone switching, and editable email copy |
+| I5 | Enterprise IT / Consulting Services Employee #3 | Written requirements handoffs | Ambiguous timelines/constraints hidden in raw text | Supported visual landing walkthrough and stricter post-overhaul verification |
 
-## 4. Anonymized Real Client Requests Collected (Target: 10-15)
+## 4. Stateless Zero-Retention Privacy Design
 
-- **Count collected:** `[TODO: 0 of 10-15]`
-- **Summary observations:** `[TODO: add missing-field counts and readiness distribution once anonymized requests are scored]`
+- **No database, no server log policy:** BriefReady intentionally omits any backend database, account store, or server-side request logging. Walkthrough inputs (`T1`-`T5`) were evaluated ephemerally in the browser only; PII masking runs locally (`maskPII`) before API calls (`store: false`), and drafts remain strictly in browser `localStorage` (`sessionStorage` for temporary custom API keys).
+
+## 5. Round 2 Bug Log (Curated from Dec 10-13 Verification)
+
+| ID | Area | Symptom / Defect Found | Root Cause & Resolution |
+| :--- | :--- | :--- | :--- |
+| BUG-01 | Safety Guards (`guards.ts`) | Third-party pricing (`"competitor's site has a $500 booking widget"`) or negated dates triggered false single-field `Contradiction` against valid client terms | Excluded `na`, `exclude`, `third_party_reference:*`, and `check_negation:*` items from `detectContradictions()`, and scoped fallback contradictions to quantitative/temporal single-value fields |
+| BUG-02 | PII Unmasking (`guards.ts`, `fallback.ts`) | Raw placeholders (`[URL_1]`, `[EMAIL_1]`) leaked into Brief cards and copied Markdown exports | Kept verification/guards on `maskedText` for exact offsets, then applied `unmaskText()` to displayed `value`, `evidenceSpan`, and `contextClause` |
+| BUG-03 | Fallback Extraction (`fallback.ts`, `scanner.ts`) | Overlapping `scanner` + `compromise` matches duplicated items; heading prefixes (`Pages:`), `-inspired`/`style` modifiers, and bare modal `"may"` produced false hits | Deduplicated by overlapping span range, ignored heading prefixes and style modifiers, guarded bare `"may"`, and limited fallback auto-confirm to strictly anchored zero-flag patterns |
+| BUG-04 | Verifier & Guards (`verifier.ts`, `guards.ts`) | Smart quotes/dashes failed verbatim quote checks; mid-emoji slices risked surrogate splits; broad business pitches confirmed under `pages_sections`; `"3 pages with no checkout"` leaked negation backward across `"with"` | Added `CHAR_MAP` + `map[i]` offset mapping, `splitsSurrogate()` clamping, `pages_sections` concept guard, `but`/`with` directional negation split, stopword citation blocking, `detectNonProjectInput()`, and causal asset-vs-launch conflict checks |
+| BUG-05 | API & Gemini Adapter (`route.ts`, `gemini.ts`) | PII token expansion pushed `4,995`-char requests past `5,000`; `.trim()` shifted `scanHints` offsets; `thinking_level: "minimal"` errored on non-`flash-lite` models; free-tier returned occasional `<think>`/truncated JSON or `0` items on `200` | Raised server `maskedText` limit to `5,500` without mutating leading whitespace, scoped `thinking_level: "minimal"` to `flash-lite`, added JSON repair + budget-gated retry, and triggered `empty_ai_output` fallback when `0` items return on `>= 2` concrete `scanHints` |
+| BUG-06 | Workspace State (`reducer.ts`) | Accepting one item in a conflicting single-value field left its sibling in `contradiction` (`0` points deadlock); turning a `confirmed` item into a question vanished on the next edit | Updated `ACCEPT_AS_DELIVERABLE` to mark conflicting single-value siblings `na`, added `DISMISS_ITEM`, and downgraded confirmed items to `unclear` in `FOCUS_QUESTION_FOR_ITEM` |
+| BUG-07 | Cloudflare Runtime (`next.config.ts`, `package.json`) | Cloudflare Workers Error 1101 hang during OpenNext worker execution (`opennextjs-cloudflare#1530`) | Pinned `next` and `eslint-config-next` to exact `16.4.6`, kept `cacheComponents` disabled, and enabled `global_fetch_strictly_public` in `wrangler.jsonc` |
+| BUG-08 | Summary & Inspector UI (`BriefPanel`, `RedlinerDocument`, `RequestInput`) | Mixed-status rows displayed confirmed values inside `UNCLEAR`, floating popovers covered message text, and multiline PII badge wrapping broke intake spacing | Fixed status-scoped item selectors for mixed rows, replaced floating popovers with a single anchored bottom Redliner bar, and tightened single-line PII badge/footer spacing |
+| BUG-09 | Scroll, Sticky Dock & Hero SVG (`WorkspaceApp`, `LandingPage`, `ParallaxRidges`) | Collapsed input bar clipped the Readiness/Tabs header, scrolled text bled through sticky gaps, auto-collapse jumped scroll position vertically, desktop export buttons wrapped awkwardly, and hero SVG waves appeared static | Unified Readiness + Tabs + Actions in one sticky block (`top: stickyDockTop`), added `useLayoutEffect` anchor compensation + smooth height collapse, replaced waves with `200%`-width continuous looping SVG paths, and kept tabs/exports single-row on desktop |
+| BUG-10 | Clipboard Fallback (`ClipboardModal`, `QuestionsPanel`, `RequestInput`) | Blocked browser clipboard permissions caused silent copy/paste failures | Added selectable `<textarea>` fallback dialog (`ClipboardModal.tsx`) for exports and explicit permission/empty-clipboard feedback on paste |

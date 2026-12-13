@@ -71,17 +71,20 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the 9-step pipeline, offset
 - **12-request synthetic evaluation (`npm run eval -- --verbose`):**
   - `fallback` (`runRuleOnlyFallback`): False Confirmation Rate `0.0%` (`0/104`), Missing-Field Recall `97.5%` (`79/81`), Guard Trap Block Rate `100.0%` (`22/22`), Avg Latency `14.37 ms`.
   - `hybrid` (`gemini-3.5-flash-lite`, `thinking_level: "minimal"`): False Confirmation Rate `0.0%` (`0/104`), Missing-Field Recall `100.0%` (`81/81`), Guard Trap Block Rate `100.0%` (`22/22`), Avg Latency `1426.60 ms - 4237.24 ms` across clean runs (see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for Free-tier omission variance).
-  - General Chatbot Baseline row is pending manual execution (see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)).
+  - `baseline` (`gemini-3.5-flash-lite`, unconstrained generic prompt, no guards): False Confirmation Rate `22.1%` (`23/104`), Missing-Field Recall `87.7%` (`71/81`), Guard Trap Block Rate `36.4%` (`8/22`), Avg Latency `5616.80 ms` (see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)).
 
 ## Bug Log & User Testing
 
-- Tracked issues, tester sessions, and field feedback are logged in [docs/USER_TESTING.md](docs/USER_TESTING.md).
+- Tracked issues (`BUG-01` to `BUG-10`), `5` Round 2 user testing walkthroughs, and `5` practitioner consultations are logged in [docs/USER_TESTING.md](docs/USER_TESTING.md).
+
+## Privacy & Stateless Design (By Architecture)
+
+- **Zero Database & No-Log Policy:** BriefReady intentionally uses no database, account table, or server-side request logging so sensitive client conversations never persist outside your browser (`localStorage` for workspace drafts and `sessionStorage` for temporary custom API keys; `store: false` on Gemini calls after local `maskPII()`).
 
 ## Known Limitations (Round 2 MVP)
 
 - English-only and single-speaker client messages only (`Multi-Message Thread Engine` is scheduled for Round 3).
 - Does not estimate project pricing or technical feasibility.
-- No server-side persistence or database (`localStorage` draft recovery in browser only).
 
 ## Documentation
 
