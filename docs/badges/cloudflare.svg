@@ -1,0 +1,11 @@
+﻿<svg xmlns="http://www.w3.org/2000/svg" width="122" height="20" role="img" aria-label="Cloudflare: Workers">
+  <title>Cloudflare: Workers</title>
+  <g shape-rendering="crispEdges">
+    <rect width="66" height="20" fill="#555555"/>
+    <rect x="66" width="56" height="20" fill="#f38020"/>
+  </g>
+  <g fill="#ffffff" text-anchor="middle" font-family="Verdana,Geneva,DejaVu Sans,sans-serif" text-rendering="geometricPrecision" font-size="110">
+    <text x="330" y="140" transform="scale(.1)" textLength="560">Cloudflare</text>
+    <text x="940" y="140" transform="scale(.1)" textLength="460">Workers</text>
+  </g>
+</svg>

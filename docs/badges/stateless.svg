@@ -1,0 +1,11 @@
+﻿<svg xmlns="http://www.w3.org/2000/svg" width="116" height="20" role="img" aria-label="Zero-DB: Stateless">
+  <title>Zero-DB: Stateless</title>
+  <g shape-rendering="crispEdges">
+    <rect width="56" height="20" fill="#555555"/>
+    <rect x="56" width="60" height="20" fill="#4b5563"/>
+  </g>
+  <g fill="#ffffff" text-anchor="middle" font-family="Verdana,Geneva,DejaVu Sans,sans-serif" text-rendering="geometricPrecision" font-size="110">
+    <text x="280" y="140" transform="scale(.1)" textLength="460">Zero-DB</text>
+    <text x="860" y="140" transform="scale(.1)" textLength="500">Stateless</text>
+  </g>
+</svg>

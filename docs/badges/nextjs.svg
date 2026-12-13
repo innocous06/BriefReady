@@ -1,0 +1,11 @@
+﻿<svg xmlns="http://www.w3.org/2000/svg" width="90" height="20" role="img" aria-label="Next.js: 16.4">
+  <title>Next.js: 16.4</title>
+  <g shape-rendering="crispEdges">
+    <rect width="54" height="20" fill="#555555"/>
+    <rect x="54" width="36" height="20" fill="#000000"/>
+  </g>
+  <g fill="#ffffff" text-anchor="middle" font-family="Verdana,Geneva,DejaVu Sans,sans-serif" text-rendering="geometricPrecision" font-size="110">
+    <text x="270" y="140" transform="scale(.1)" textLength="440">Next.js</text>
+    <text x="720" y="140" transform="scale(.1)" textLength="260">16.4</text>
+  </g>
+</svg>
