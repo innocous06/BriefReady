@@ -6,7 +6,8 @@
 
 **Team AXILLA · TryHackingMe Round 2**
 
-*Scope redliner prototype for freelancers and small agencies — **Core Invariant:** The AI may suggest. Deterministic code checks grounding and safety. The human signs off.*
+*Scope redliner prototype for freelancers and small agencies 
+**Core Invariant:** The AI may suggest. Deterministic code checks grounding and safety. The human signs off.*
 
 <p>
   <img src="./docs/badges/nextjs.svg" alt="Next.js 16.4" />
