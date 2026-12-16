@@ -568,6 +568,15 @@ export function RedlinerDocument({
                     <span className="inline-flex items-center gap-1 rounded-full border border-brand/30 bg-brand/10 px-2 py-0.5 font-mono text-[10px] font-medium text-brand">
                       Edited by you
                     </span>
+                  ) : activeItem.auditorVerdict === "downgrade" ? (
+                    <span className="inline-flex items-center gap-1 rounded-full border border-[#9E6118]/35 bg-[#F4E9D8] px-2 py-0.5 font-mono text-[10px] font-medium text-[#8F5512] dark:border-[#E0A055]/35 dark:bg-[#E0A055]/18 dark:text-[#E0A055]">
+                      Auditor downgraded (Pass 1 Confirmed -&gt; Unclear)
+                    </span>
+                  ) : activeItem.status === "confirmed" &&
+                    activeItem.auditorVerdict === "keep" ? (
+                    <span className="inline-flex items-center gap-1 rounded-full border border-[#2B7A58]/30 bg-[#2B7A58]/10 px-2 py-0.5 font-mono text-[10px] font-medium text-[#2B7A58] dark:border-[#59C39F]/35 dark:bg-[#59C39F]/16 dark:text-[#59C39F]">
+                      Audit verified
+                    </span>
                   ) : null}
                   {activeItem.userEdited && activeItem.originalValue ? (
                     <button
@@ -693,8 +702,27 @@ export function RedlinerDocument({
                 </div>
               ) : null}
 
-              {/* All 6 Inspector Actions */}
+              {/* All Inspector Actions */}
               <div className="flex flex-wrap items-center gap-1.5">
+                {activeItem.auditorVerdict === "downgrade" ? (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    className="tactile-press h-7 rounded-lg border-brand/45 bg-brand/10 px-2.5 text-[11px] font-medium text-brand hover:bg-brand/18"
+                    onClick={() => {
+                      dispatch({
+                        type: "OVERRIDE_AUDITOR_KEEP",
+                        fieldId: activeItem.fieldId,
+                        itemId: activeItem.id,
+                      });
+                      toast.success(`Overrode Auditor: kept ${activeMeta.label}`);
+                    }}
+                  >
+                    Override Auditor
+                  </Button>
+                ) : null}
+
                 <Button
                   type="button"
                   size="sm"

@@ -28,6 +28,15 @@ interface BakeryClauseDemo {
   decide: string;
 }
 
+const BAKERY_DEMO_TEXT =
+  "Hi, I need a modern website for my bakery.\nWe want 5 pages and it should be live by 10 May.\nWe don't need a blog yet.\nBudget is flexible, we can talk.";
+
+function buildBakerySliceLabel(phrase: string): string {
+  const start = BAKERY_DEMO_TEXT.indexOf(phrase);
+  if (start === -1) return `slice: "${phrase}"`;
+  return `slice[${start}..${start + phrase.length}]: "${phrase}"`;
+}
+
 const BAKERY_CLAUSSES: Record<string, BakeryClauseDemo> = {
   modern: {
     id: "modern",
@@ -35,7 +44,7 @@ const BAKERY_CLAUSSES: Record<string, BakeryClauseDemo> = {
     statusLabel: "Unclear",
     statusBadgeClass:
       "border-[#9E6118]/30 bg-[#F4E9D8] text-[#8F5512] dark:border-[#E0A055]/35 dark:bg-[#E0A055]/18 dark:text-[#E0A055]",
-    slice: 'slice[10..16]: "modern"',
+    slice: buildBakerySliceLabel("modern"),
     risk: 'Subjective term "modern" leaves visual polish open to rework later.',
     decide: "Ask for 2-3 reference URLs and layout likes before quoting.",
   },
@@ -45,7 +54,7 @@ const BAKERY_CLAUSSES: Record<string, BakeryClauseDemo> = {
     statusLabel: "Confirmed",
     statusBadgeClass:
       "border-[#2B7A58]/30 bg-[#2B7A58]/10 text-[#2B7A58] dark:border-[#59C39F]/35 dark:bg-[#59C39F]/16 dark:text-[#59C39F]",
-    slice: 'slice[50..57]: "5 pages"',
+    slice: buildBakerySliceLabel("5 pages"),
     risk: "Verbatim match inside masked text with no vague or negated markers.",
     decide: "Locked into deliverables once client confirms the 5 page names.",
   },
@@ -55,7 +64,7 @@ const BAKERY_CLAUSSES: Record<string, BakeryClauseDemo> = {
     statusLabel: "Confirmed",
     statusBadgeClass:
       "border-[#2B7A58]/30 bg-[#2B7A58]/10 text-[#2B7A58] dark:border-[#59C39F]/35 dark:bg-[#59C39F]/16 dark:text-[#59C39F]",
-    slice: 'slice[75..89]: "live by 10 May"',
+    slice: buildBakerySliceLabel("live by 10 May"),
     risk: "Concrete launch date verified word-for-word against the client message.",
     decide: "Confirmed baseline deadline; verify year and content handoff date.",
   },
@@ -65,7 +74,7 @@ const BAKERY_CLAUSSES: Record<string, BakeryClauseDemo> = {
     statusLabel: "Unclear",
     statusBadgeClass:
       "border-[#9E6118]/30 bg-[#F4E9D8] text-[#8F5512] dark:border-[#E0A055]/35 dark:bg-[#E0A055]/18 dark:text-[#E0A055]",
-    slice: 'slice[91..115]: "We don\'t need a blog yet"',
+    slice: buildBakerySliceLabel("We don't need a blog yet"),
     risk: "Negation cue (don't): building a blog wastes hours or triggers disputes.",
     decide: "Confirm Out of Scope so blog stays out of Deliverables Checklist.",
   },
@@ -75,7 +84,7 @@ const BAKERY_CLAUSSES: Record<string, BakeryClauseDemo> = {
     statusLabel: "Unclear",
     statusBadgeClass:
       "border-[#9E6118]/30 bg-[#F4E9D8] text-[#8F5512] dark:border-[#E0A055]/35 dark:bg-[#E0A055]/18 dark:text-[#E0A055]",
-    slice: 'slice[117..135]: "Budget is flexible"',
+    slice: buildBakerySliceLabel("Budget is flexible"),
     risk: 'Vague term "flexible" hides pricing mismatch until build hours are spent.',
     decide: "Ask for a concrete budget ceiling before writing a proposal.",
   },

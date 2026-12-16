@@ -2,15 +2,25 @@
 
 import * as React from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import { Check, CheckCheck, RefreshCw } from "lucide-react";
+import { Check, CheckCheck, ChevronDown, RefreshCw, ShieldAlert, ShieldCheck } from "lucide-react";
 import { toast } from "sonner";
-import { BriefAnalysisSchema, FIELD_IDS } from "@/lib/types/brief";
-import { analyzeRequest } from "@/lib/engine/analyzeClient";
+import {
+  BriefAnalysisSchema,
+  FIELD_IDS,
+  type BriefAnalysis,
+  type VerifiedItem,
+} from "@/lib/types/brief";
+import { collectAuditableItems } from "@/lib/engine/auditor";
+import {
+  analyzeRequest,
+  runAuditorPassClient,
+} from "@/lib/engine/analyzeClient";
 import { detectNonProjectInput } from "@/lib/engine/inputQuality";
 import {
   filterQuestionsByScope,
   getDeliverableItems,
 } from "@/lib/engine/exportFormat";
+import { FIELD_META_BY_ID } from "@/lib/rules/schema";
 import {
   briefReducer,
   countCleanFallbackHits,
@@ -200,6 +210,7 @@ export function WorkspaceApp() {
   const [statusFilter, setStatusFilter] =
     React.useState<BriefStatusFilter>("all");
   const [hoveredItemId, setHoveredItemId] = React.useState<string | null>(null);
+  const [showAuditorDiff, setShowAuditorDiff] = React.useState(false);
   const [hydrated, setHydrated] = React.useState(false);
 
   const headerRef = React.useRef<HTMLElement>(null);
@@ -207,6 +218,8 @@ export function WorkspaceApp() {
   const collapsedBarRef = React.useRef<HTMLDivElement>(null);
   const workspaceContentRef = React.useRef<HTMLDivElement>(null);
   const pendingAnchorTopRef = React.useRef<number | null>(null);
+  const auditGenRef = React.useRef(0);
+  const auditAbortRef = React.useRef<AbortController | null>(null);
   const headerHeight = useElementHeight(headerRef, true, 52);
 
   const { isDark, toggleTheme: handleToggleTheme } = useBriefReadyTheme();
@@ -236,6 +249,67 @@ export function WorkspaceApp() {
     }
   };
 
+  const triggerAuditorPass = React.useCallback(
+    async (
+      pass1Analysis: BriefAnalysis,
+      useOffline: boolean,
+      keyOverride?: string
+    ) => {
+      const auditable = collectAuditableItems(pass1Analysis);
+      const targetSource = useOffline ? "local" : "hybrid";
+      if (auditable.length === 0) {
+        dispatch({
+          type: "SET_AUDITOR_STATUS",
+          status: "skipped",
+          source: targetSource,
+        });
+        return;
+      }
+
+      const gen = auditGenRef.current;
+      auditAbortRef.current?.abort();
+      const controller = new AbortController();
+      auditAbortRef.current = controller;
+
+      dispatch({
+        type: "SET_AUDITOR_STATUS",
+        status: "running",
+        source: targetSource,
+      });
+
+      try {
+        const auditRes = await runAuditorPassClient(pass1Analysis, {
+          forceFallback: useOffline,
+          customApiKey: keyOverride || undefined,
+          signal: controller.signal,
+        });
+        if (gen !== auditGenRef.current || controller.signal.aborted) {
+          return;
+        }
+        dispatch({
+          type: "APPLY_AUDITOR_VERDICTS",
+          verdicts: auditRes.verdicts,
+          source: auditRes.source,
+          status: auditRes.status,
+          durationMs: auditRes.durationMs,
+          notice: auditRes.notice,
+        });
+      } catch (err) {
+        if (controller.signal.aborted || gen !== auditGenRef.current) {
+          return;
+        }
+        dispatch({
+          type: "SET_AUDITOR_STATUS",
+          status: "skipped",
+          source: targetSource,
+          notice:
+            err instanceof Error ? err.message : "Auditor pass did not complete",
+        });
+      }
+    },
+    []
+  );
+
   const runAnalysis = React.useCallback(
     async (
       textToAnalyze: string,
@@ -251,13 +325,18 @@ export function WorkspaceApp() {
         return;
       }
 
+      auditGenRef.current += 1;
+      auditAbortRef.current?.abort();
+      auditAbortRef.current = null;
+      setShowAuditorDiff(false);
       setErrorMessage(null);
       setIsLoading(true);
       try {
+        const effectiveFallback = fallbackOverride ?? forceFallback;
         const effectiveKey =
           sessionKeyOverride !== undefined ? sessionKeyOverride : customApiKey;
         const result = await analyzeRequest(textToAnalyze, {
-          forceFallback: fallbackOverride ?? forceFallback,
+          forceFallback: effectiveFallback,
           priorContext: priorOverride ?? priorContext,
           customApiKey: effectiveKey || undefined,
         });
@@ -275,6 +354,9 @@ export function WorkspaceApp() {
             ? "Analyzed with Hybrid AI + Guards"
             : "Analyzed locally via Rule-Only Fallback"
         );
+        const pass2Offline =
+          effectiveFallback || result.analysis.mode === "fallback";
+        void triggerAuditorPass(result.analysis, pass2Offline, effectiveKey);
       } catch (err) {
         setErrorMessage(
           err instanceof Error ? err.message : "Failed to analyze request."
@@ -283,7 +365,7 @@ export function WorkspaceApp() {
         setIsLoading(false);
       }
     },
-    [customApiKey, forceFallback, priorContext]
+    [customApiKey, forceFallback, priorContext, triggerAuditorPass]
   );
 
   React.useEffect(() => {
@@ -354,12 +436,21 @@ export function WorkspaceApp() {
           if (parsedDraft.analysis) {
             const validated = BriefAnalysisSchema.safeParse(parsedDraft.analysis);
             if (validated.success) {
+              const restored =
+                validated.data.auditor?.status === "running"
+                  ? { ...validated.data, auditor: undefined }
+                  : validated.data;
               dispatch({
                 type: "SET_ANALYSIS",
-                analysis: validated.data,
+                analysis: restored,
                 fallbackReason: parsedDraft.fallbackReason,
               });
               setInputUiMode("collapsed_at_top");
+              if (validated.data.auditor?.status === "running") {
+                const useOffline =
+                  savedForceFallback || restored.mode === "fallback";
+                void triggerAuditorPass(restored, useOffline, restoredKey);
+              }
             }
           }
         } catch {
@@ -406,6 +497,10 @@ export function WorkspaceApp() {
   };
 
   const handleClear = () => {
+    auditGenRef.current += 1;
+    auditAbortRef.current?.abort();
+    auditAbortRef.current = null;
+    setShowAuditorDiff(false);
     setInputText("");
     setPriorContext("");
     setProjectType(null);
@@ -606,6 +701,26 @@ export function WorkspaceApp() {
     }
     return { confirmed, unclear, missing, na };
   }, [state.analysis]);
+
+  const auditorDowngradedItems = React.useMemo<VerifiedItem[]>(() => {
+    if (!state.analysis) return [];
+    const list: VerifiedItem[] = [];
+    for (const fId of FIELD_IDS) {
+      const items = state.analysis.fields[fId]?.items ?? [];
+      for (const item of items) {
+        if (item.auditorVerdict === "downgrade") {
+          list.push(item);
+        }
+      }
+    }
+    return list;
+  }, [state.analysis]);
+
+  const auditorSummary = state.analysis?.auditor;
+
+  const handleJumpFromAuditDiff = (itemId: string) => {
+    dispatch({ type: "SET_ACTIVE_ITEM", itemId });
+  };
 
   const handleFilterClick = (target: Exclude<BriefStatusFilter, "all">) => {
     dispatch({ type: "SET_ACTIVE_TAB", tab: "brief" });
@@ -913,8 +1028,107 @@ export function WorkspaceApp() {
                           All
                         </button>
                       ) : null}
+
+                      {auditorSummary && auditorSummary.status !== "idle" && auditorSummary.status !== "skipped" ? (
+                        auditorSummary.status === "running" ? (
+                          <span className="inline-flex items-center gap-1.5 rounded-full border border-border bg-secondary/75 px-2.5 py-0.5 font-sans text-[11px] text-muted-foreground">
+                            <RefreshCw className="size-3 animate-spin" />
+                            Auditing confirmed items...
+                          </span>
+                        ) : auditorDowngradedItems.length > 0 ? (
+                          <button
+                            type="button"
+                            onClick={() => setShowAuditorDiff((prev) => !prev)}
+                            aria-expanded={showAuditorDiff}
+                            className="no-print inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-[#9E6118]/35 bg-[#F4E9D8] px-2.5 py-0.5 font-sans text-[11px] font-medium text-[#8F5512] transition-colors hover:brightness-98 dark:border-[#E0A055]/40 dark:bg-[#E0A055]/18 dark:text-[#E0A055]"
+                          >
+                            <ShieldAlert className="size-3" />
+                            Auditor downgraded {auditorDowngradedItems.length} of{" "}
+                            {auditorSummary.checkedCount}
+                            {auditorSummary.source === "local" ? " (Local)" : ""}
+                            <ChevronDown
+                              className={`size-3 transition-transform ${showAuditorDiff ? "rotate-180" : ""}`}
+                            />
+                          </button>
+                        ) : auditorSummary.checkedCount > 0 ? (
+                          <span className="inline-flex items-center gap-1 rounded-full border border-[#2B7A58]/30 bg-[#2B7A58]/8 px-2.5 py-0.5 font-sans text-[11px] font-medium text-[#2B7A58] dark:border-[#59C39F]/35 dark:bg-[#59C39F]/15 dark:text-[#59C39F]">
+                            <ShieldCheck className="size-3" />
+                            Auditor verified {auditorSummary.checkedCount}/
+                            {auditorSummary.checkedCount} confirmed
+                            {auditorSummary.source === "local" ? " (Local)" : ""}
+                          </span>
+                        ) : null
+                      ) : null}
                     </div>
                   </div>
+
+                  {showAuditorDiff && auditorDowngradedItems.length > 0 ? (
+                    <div
+                      role="region"
+                      aria-label="Auditor Decision Diff"
+                      className="no-print mt-3 flex flex-col gap-2 rounded-xl border border-[#9E6118]/30 bg-[#FAF8F4] p-3 text-xs dark:border-[#E0A055]/35 dark:bg-secondary/75"
+                    >
+                      <div className="flex items-center justify-between gap-2 border-b border-border/70 pb-1.5">
+                        <span className="font-mono text-[10px] font-semibold tracking-wider text-[#9E6118] uppercase dark:text-[#E0A055]">
+                          Decision Diff - Implicit Dependencies Flagged
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setShowAuditorDiff(false)}
+                          className="text-[11px] text-muted-foreground hover:text-foreground"
+                        >
+                          Hide
+                        </button>
+                      </div>
+                      <div className="flex flex-col gap-2">
+                        {auditorDowngradedItems.map((item) => (
+                          <div
+                            key={item.id}
+                            className="flex flex-col gap-1.5 rounded-lg border border-border/80 bg-card/85 px-2.5 py-2 sm:flex-row sm:items-center sm:justify-between"
+                          >
+                            <div className="min-w-0 flex-1 space-y-0.5">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() => handleJumpFromAuditDiff(item.id)}
+                                  className="cursor-pointer font-medium text-foreground underline decoration-dotted underline-offset-2 hover:text-brand"
+                                >
+                                  {FIELD_META_BY_ID[item.fieldId].label}: &quot;
+                                  {item.value}&quot;
+                                </button>
+                                <span className="rounded-full border border-[#9E6118]/35 bg-[#F4E9D8] px-2 py-0.5 font-mono text-[10px] text-[#8F5512] dark:border-[#E0A055]/35 dark:bg-[#E0A055]/18 dark:text-[#E0A055]">
+                                  Pass 1 Confirmed -&gt; Pass 2 Unclear
+                                </span>
+                              </div>
+                              {item.auditorReason ? (
+                                <p className="text-[11px] text-muted-foreground">
+                                  {item.auditorReason}
+                                </p>
+                              ) : null}
+                            </div>
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              onClick={() => {
+                                dispatch({
+                                  type: "OVERRIDE_AUDITOR_KEEP",
+                                  fieldId: item.fieldId,
+                                  itemId: item.id,
+                                });
+                                toast.success(
+                                  `Kept "${item.value}" as Confirmed`
+                                );
+                              }}
+                              className="tactile-press h-7 shrink-0 rounded-lg border-border bg-card px-2.5 text-[11px]"
+                            >
+                              Override (Keep Confirmed)
+                            </Button>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  ) : null}
 
                   <div
                     className="mt-2.5 h-[3px] w-full overflow-hidden rounded-full bg-border"
