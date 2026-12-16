@@ -39,6 +39,7 @@ function priorityForFlag(flag: string): number {
   if (flag.startsWith("third_party_reference:")) return 70;
   if (flag.startsWith("scope_too_broad:")) return 60;
   if (flag === "weak_evidence_citation" || flag === "weak_evidence") return 55;
+  if (flag.startsWith("auditor_implicit_assumption")) return 65;
   if (flag.startsWith("vague_term:")) return 50;
   if (flag === "fallback_mode") return 20;
   return 30;
@@ -46,7 +47,7 @@ function priorityForFlag(flag: string): number {
 
 export function getFlagCallout(
   flag: string,
-  item?: Pick<VerifiedItem, "fieldId" | "value" | "status">
+  item?: Pick<VerifiedItem, "fieldId" | "value" | "status" | "auditorReason">
 ): FlagCallout | null {
   const severity = priorityForFlag(flag);
 
@@ -120,6 +121,19 @@ export function getFlagCallout(
       title: "High-level concept, not page list",
       risk: "Describes the overall product type instead of buildable pages or sections.",
       decide: "Ask for explicit named pages (Home, Pricing, Checkout, etc.) before estimating.",
+    };
+  }
+
+  if (flag.startsWith("auditor_implicit_assumption")) {
+    return {
+      flag,
+      severity,
+      title: "Hidden implementation assumption (Auditor)",
+      risk:
+        item?.auditorReason ||
+        "Confirmed requirement implies unstated implementation scope or acceptance logic.",
+      decide:
+        "Keep Unclear to confirm details with the client, or click Override Auditor if already bounded.",
     };
   }
 

@@ -1,5 +1,8 @@
 import {
   FIELD_IDS,
+  type AuditorSource,
+  type AuditorSummary,
+  type AuditVerdictItem,
   type BriefAnalysis,
   type ClientQuestion,
   type FieldAudit,
@@ -7,7 +10,10 @@ import {
   type VerifiedItem,
 } from "@/lib/types/brief";
 import { FIELD_META_BY_ID } from "@/lib/rules/schema";
+import { mapOriginalSpanToMasked } from "@/lib/engine/masker";
 import { deriveFieldStatus, hasSafetyFlags } from "@/lib/engine/guards";
+import { isAuditableItem } from "@/lib/engine/auditor";
+import { isUsableQuestion } from "@/lib/engine/questions";
 import {
   DEFAULT_EMAIL_COPY,
   type EmailTone,
@@ -90,7 +96,22 @@ export type WorkspaceAction =
   | { type: "SET_ACTIVE_ITEM"; itemId: string | null }
   | { type: "TOGGLE_CHECKLIST_ITEM"; itemId: string }
   | { type: "SET_QUESTION_SCOPE"; scope: QuestionScope }
-  | { type: "CONFIRM_ALL_CLEAN_FALLBACK" };
+  | { type: "CONFIRM_ALL_CLEAN_FALLBACK" }
+  | {
+      type: "SET_AUDITOR_STATUS";
+      status: AuditorSummary["status"];
+      source?: AuditorSource;
+      notice?: string;
+    }
+  | {
+      type: "APPLY_AUDITOR_VERDICTS";
+      verdicts: readonly AuditVerdictItem[];
+      source: AuditorSource;
+      status?: AuditorSummary["status"];
+      durationMs?: number;
+      notice?: string;
+    }
+  | { type: "OVERRIDE_AUDITOR_KEEP"; fieldId: FieldId; itemId: string };
 
 export function countCleanFallbackHits(
   analysis: BriefAnalysis | null
@@ -150,6 +171,29 @@ function syncQuestions(
   }
 
   return preserved;
+}
+
+function recountAuditorSummary(
+  fields: Record<FieldId, FieldAudit>,
+  prev?: AuditorSummary
+): AuditorSummary | undefined {
+  if (!prev) return undefined;
+  let downgradedCount = 0;
+  let keptCount = 0;
+  for (const fieldId of FIELD_IDS) {
+    for (const item of fields[fieldId].items) {
+      if (item.auditorVerdict === "downgrade") {
+        downgradedCount += 1;
+      } else if (item.auditorVerdict === "keep") {
+        keptCount += 1;
+      }
+    }
+  }
+  return {
+    ...prev,
+    downgradedCount,
+    keptCount,
+  };
 }
 
 function recomputeAfterFieldChange(
@@ -269,12 +313,20 @@ export function briefReducer(
 
       const nextItems = currentField.items.map((item) => {
         if (item.id === action.itemId) {
+          const wasAuditorDowngrade = item.auditorVerdict === "downgrade";
           return {
             ...item,
             status: "confirmed" as const,
             polarity: "include" as const,
             isOutOfScope: false,
             flags: [],
+            preAuditStatus: undefined,
+            auditorVerdict: wasAuditorDowngrade
+              ? ("keep" as const)
+              : item.auditorVerdict,
+            auditorOverriddenByUser: wasAuditorDowngrade
+              ? true
+              : item.auditorOverriddenByUser,
           };
         }
         if (resolveContradiction && item.status === "contradiction") {
@@ -295,7 +347,15 @@ export function briefReducer(
           items: nextItems,
         },
       };
-      return recomputeAfterFieldChange(state, nextFields);
+      const updated = recomputeAfterFieldChange(state, nextFields);
+      if (!updated.analysis?.auditor) return updated;
+      return {
+        ...updated,
+        analysis: {
+          ...updated.analysis,
+          auditor: recountAuditorSummary(nextFields, updated.analysis.auditor),
+        },
+      };
     }
 
     case "DISMISS_ITEM": {
@@ -687,6 +747,12 @@ export function briefReducer(
       if (current.items.some((i) => i.id === itemId)) {
         return { ...state, activeItemId: itemId };
       }
+      const { maskedStart, maskedEnd } = mapOriginalSpanToMasked(
+        action.start,
+        action.end,
+        state.analysis.replacements,
+        state.analysis.maskedText
+      );
       const promotedItem: VerifiedItem = {
         id: itemId,
         fieldId: action.fieldId,
@@ -694,8 +760,8 @@ export function briefReducer(
         polarity: "include",
         status: "confirmed",
         evidenceSpan: trimmed,
-        maskedStart: 0,
-        maskedEnd: 0,
+        maskedStart,
+        maskedEnd,
         origStart: action.start,
         origEnd: action.end,
         contextClause: trimmed,
@@ -782,6 +848,178 @@ export function briefReducer(
         emailTone: nextTone,
         emailOpening: nextOpening,
         emailClosing: nextClosing,
+      };
+    }
+
+    case "SET_AUDITOR_STATUS": {
+      if (!state.analysis) return state;
+      const prev = state.analysis.auditor;
+      return {
+        ...state,
+        analysis: {
+          ...state.analysis,
+          auditor: {
+            status: action.status,
+            source: action.source ?? prev?.source,
+            checkedCount: prev?.checkedCount ?? 0,
+            downgradedCount: prev?.downgradedCount ?? 0,
+            keptCount: prev?.keptCount ?? 0,
+            durationMs: prev?.durationMs,
+            notice: action.notice,
+          },
+        },
+      };
+    }
+
+    case "APPLY_AUDITOR_VERDICTS": {
+      if (!state.analysis) return state;
+      const verdictMap = new Map<string, AuditVerdictItem>();
+      for (const v of action.verdicts) {
+        if (!verdictMap.has(v.itemId)) {
+          verdictMap.set(v.itemId, v);
+        }
+      }
+
+      let checkedCount = 0;
+      let downgradedCount = 0;
+      let keptCount = 0;
+      let anyMutated = false;
+
+      const nextFields = { ...state.analysis.fields };
+      for (const fieldId of FIELD_IDS) {
+        const field = state.analysis.fields[fieldId];
+        if (field.status === "na") continue;
+
+        let fieldMutated = false;
+        const nextItems = field.items.map((item) => {
+          if (!isAuditableItem(item)) {
+            return item;
+          }
+          const verdict = verdictMap.get(item.id);
+          if (!verdict) {
+            return item;
+          }
+
+          checkedCount += 1;
+          fieldMutated = true;
+          anyMutated = true;
+
+          if (verdict.verdict === "downgrade") {
+            downgradedCount += 1;
+            const rawTag = (verdict.assumptionTag || "implicit_scope")
+              .trim()
+              .toLowerCase()
+              .replace(/[^a-z0-9_]+/g, "_")
+              .replace(/^_+|_+$/g, "");
+            const auditFlag = `auditor_implicit_assumption:${rawTag || "implicit_scope"}`;
+            const nextFlags = item.flags.includes(auditFlag)
+              ? item.flags
+              : [...item.flags, auditFlag];
+            const nextQuestion = isUsableQuestion(verdict.suggestedQuestion)
+              ? verdict.suggestedQuestion!.trim()
+              : item.question;
+
+            return {
+              ...item,
+              preAuditStatus: item.preAuditStatus ?? item.status,
+              status: "unclear" as const,
+              flags: nextFlags,
+              auditorVerdict: "downgrade" as const,
+              auditorReason: verdict.reason,
+              auditorSource: action.source,
+              question: nextQuestion,
+            };
+          }
+
+          keptCount += 1;
+          return {
+            ...item,
+            auditorVerdict: "keep" as const,
+            auditorSource: action.source,
+            auditorReason: verdict.reason || item.auditorReason,
+          };
+        });
+
+        if (fieldMutated) {
+          nextFields[fieldId] = {
+            ...field,
+            status: deriveFieldStatus(nextItems),
+            items: nextItems,
+          };
+        }
+      }
+
+      const auditorSummary: AuditorSummary = {
+        status: action.status ?? "done",
+        source: action.source,
+        checkedCount,
+        downgradedCount,
+        keptCount,
+        durationMs: action.durationMs,
+        notice: action.notice,
+      };
+
+      if (!anyMutated) {
+        return {
+          ...state,
+          analysis: {
+            ...state.analysis,
+            auditor: auditorSummary,
+          },
+        };
+      }
+
+      const updated = recomputeAfterFieldChange(state, nextFields);
+      if (!updated.analysis) return updated;
+      return {
+        ...updated,
+        analysis: {
+          ...updated.analysis,
+          auditor: auditorSummary,
+        },
+      };
+    }
+
+    case "OVERRIDE_AUDITOR_KEEP": {
+      if (!state.analysis) return state;
+      const currentField = state.analysis.fields[action.fieldId];
+      let changed = false;
+      const nextItems = currentField.items.map((item) => {
+        if (item.id !== action.itemId) return item;
+        changed = true;
+        return {
+          ...item,
+          status: "confirmed" as const,
+          polarity: "include" as const,
+          isOutOfScope: false,
+          flags: item.flags.filter(
+            (f) => !f.startsWith("auditor_implicit_assumption")
+          ),
+          preAuditStatus: undefined,
+          auditorVerdict: "keep" as const,
+          userEdited: true,
+          auditorOverriddenByUser: true,
+        };
+      });
+
+      if (!changed) return state;
+
+      const nextFields = {
+        ...state.analysis.fields,
+        [action.fieldId]: {
+          fieldId: action.fieldId,
+          status: deriveFieldStatus(nextItems),
+          items: nextItems,
+        },
+      };
+      const updated = recomputeAfterFieldChange(state, nextFields);
+      if (!updated.analysis) return updated;
+      return {
+        ...updated,
+        analysis: {
+          ...updated.analysis,
+          auditor: recountAuditorSummary(nextFields, updated.analysis.auditor),
+        },
       };
     }
 

@@ -268,19 +268,35 @@ export function runRuleOnlyFallback(originalText: string): BriefAnalysis {
 
   const doc = nlp(maskedText);
   const moneyPhrases = doc.money().out("array") as string[];
+  const moneySearchCursors = new Map<string, number>();
   for (const money of moneyPhrases) {
     const trimmed = money.trim();
     if (!trimmed) continue;
-    const idx = maskedText.indexOf(trimmed);
-    if (idx === -1) continue;
-    const clause = sliceContextClause(maskedText, idx, idx + trimmed.length);
+    let searchFrom = moneySearchCursors.get(trimmed) ?? 0;
+    let matchedIdx = -1;
+    while (searchFrom < maskedText.length) {
+      const idx = maskedText.indexOf(trimmed, searchFrom);
+      if (idx === -1) break;
+      if (!overlapsFieldRange("budget", idx, idx + trimmed.length)) {
+        matchedIdx = idx;
+        moneySearchCursors.set(trimmed, idx + trimmed.length);
+        break;
+      }
+      searchFrom = idx + trimmed.length;
+    }
+    if (matchedIdx === -1) continue;
+    const clause = sliceContextClause(
+      maskedText,
+      matchedIdx,
+      matchedIdx + trimmed.length
+    );
     const anchored = isBudgetStrictlyAnchored(clause, trimmed);
     pushCandidate(
       "budget",
       trimmed,
       trimmed,
-      idx,
-      idx + trimmed.length,
+      matchedIdx,
+      matchedIdx + trimmed.length,
       anchored
     );
   }

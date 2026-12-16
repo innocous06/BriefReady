@@ -73,6 +73,59 @@ export const RawExtractionPayloadSchema = z.object({
 });
 export type RawExtractionPayload = z.infer<typeof RawExtractionPayloadSchema>;
 
+export const SourceRoleSchema = z.enum(["client", "freelancer", "unknown"]);
+export type SourceRole = z.infer<typeof SourceRoleSchema>;
+
+export const AuditorVerdictValueSchema = z.enum(["keep", "downgrade"]);
+export type AuditorVerdictValue = z.infer<typeof AuditorVerdictValueSchema>;
+
+export const AuditorSourceSchema = z.enum(["hybrid", "local"]);
+export type AuditorSource = z.infer<typeof AuditorSourceSchema>;
+
+export const MessageTurnSchema = z.object({
+  id: z.string(),
+  index: z.number().int().nonnegative(),
+  speaker: z.string(),
+  role: SourceRoleSchema,
+  timestamp: z.string().optional(),
+  rawText: z.string(),
+  start: z.number().int().nonnegative(),
+  end: z.number().int().nonnegative(),
+  distilled: z.boolean().optional(),
+});
+export type MessageTurn = z.infer<typeof MessageTurnSchema>;
+
+export const AuditVerdictItemSchema = z.object({
+  itemId: z.string().min(1),
+  verdict: AuditorVerdictValueSchema,
+  reason: z.string(),
+  assumptionTag: z.string().optional(),
+  suggestedQuestion: z.string().optional(),
+});
+export type AuditVerdictItem = z.infer<typeof AuditVerdictItemSchema>;
+
+export const AuditorSummarySchema = z.object({
+  status: z.enum(["idle", "running", "done", "local_fallback", "skipped"]),
+  source: AuditorSourceSchema.optional(),
+  checkedCount: z.number().int().nonnegative(),
+  downgradedCount: z.number().int().nonnegative(),
+  keptCount: z.number().int().nonnegative(),
+  durationMs: z.number().nonnegative().optional(),
+  notice: z.string().optional(),
+});
+export type AuditorSummary = z.infer<typeof AuditorSummarySchema>;
+
+export const MergeDiffEntrySchema = z.object({
+  fieldId: FieldIdSchema,
+  beforeStatus: ItemStatusSchema,
+  afterStatus: ItemStatusSchema,
+  beforeValue: z.string().optional(),
+  afterValue: z.string().optional(),
+  sourceMessageId: z.string(),
+  lockedByUserEdit: z.boolean().optional(),
+});
+export type MergeDiffEntry = z.infer<typeof MergeDiffEntrySchema>;
+
 export const VerifiedItemSchema = z.object({
   id: z.string(),
   fieldId: FieldIdSchema,
@@ -90,6 +143,14 @@ export const VerifiedItemSchema = z.object({
   isOutOfScope: z.boolean().optional(),
   userEdited: z.boolean().optional(),
   originalValue: z.string().optional(),
+  sourceMessageId: z.string().optional(),
+  sourceSpeaker: z.string().optional(),
+  sourceRole: SourceRoleSchema.optional(),
+  preAuditStatus: ItemStatusSchema.optional(),
+  auditorVerdict: AuditorVerdictValueSchema.optional(),
+  auditorReason: z.string().optional(),
+  auditorSource: AuditorSourceSchema.optional(),
+  auditorOverriddenByUser: z.boolean().optional(),
 });
 export type VerifiedItem = z.infer<typeof VerifiedItemSchema>;
 
@@ -134,5 +195,6 @@ export const BriefAnalysisSchema = z.object({
   weightedEarned: z.number(),
   weightedTotal: z.number(),
   uncoveredSentences: z.array(UncoveredSentenceSchema).optional(),
+  auditor: AuditorSummarySchema.optional(),
 });
 export type BriefAnalysis = z.infer<typeof BriefAnalysisSchema>;

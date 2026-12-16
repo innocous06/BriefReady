@@ -358,9 +358,6 @@ export function evaluateSafetyGuards(
 
     const unmaskedValue = unmaskText(raw.value, replacements);
     const normalizedVal = unmaskedValue.trim().toLowerCase();
-    if (seenNormalizedByField[raw.fieldId].has(normalizedVal)) {
-      return;
-    }
 
     const clauseSlice = sliceContextClauseWithOffsets(
       maskedText,
@@ -372,9 +369,6 @@ export function evaluateSafetyGuards(
     if (findPromptInjectionMatches(contextClause).length > 0) {
       return;
     }
-
-    claimedRanges.push({ start: match.start, end: match.end });
-    seenNormalizedByField[raw.fieldId].add(normalizedVal);
 
     const { origStart, origEnd } = mapMaskedSpanToOriginal(
       match.start,
@@ -422,6 +416,13 @@ export function evaluateSafetyGuards(
     }
 
     const flagged = hasSafetyFlags(flags);
+    const dedupeKey = `${normalizedVal}::${flagged ? "flagged" : "clean"}::${raw.polarity}`;
+    if (seenNormalizedByField[raw.fieldId].has(dedupeKey)) {
+      return;
+    }
+
+    claimedRanges.push({ start: match.start, end: match.end });
+    seenNormalizedByField[raw.fieldId].add(dedupeKey);
     let status: ItemStatus;
     if (flagged || raw.polarity === "exclude") {
       status = "unclear";

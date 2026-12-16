@@ -217,6 +217,51 @@ export function mapMaskedSpanToOriginal(
   return { origStart, origEnd };
 }
 
+function mapSingleOriginalOffset(
+  origPos: number,
+  isEnd: boolean,
+  replacements: readonly OffsetReplacement[]
+): number {
+  let delta = 0;
+  for (const r of replacements) {
+    if (origPos < r.origStart) {
+      return Math.max(0, origPos + delta);
+    }
+    if (origPos === r.origStart) {
+      return r.maskedStart;
+    }
+    if (origPos < r.origEnd) {
+      return isEnd ? r.maskedEnd : r.maskedStart;
+    }
+    delta += r.maskedEnd - r.maskedStart - (r.origEnd - r.origStart);
+    if (origPos === r.origEnd) {
+      return r.maskedEnd;
+    }
+  }
+  return Math.max(0, origPos + delta);
+}
+
+/**
+ * Projects a raw character span from `originalText` back onto `maskedText` offsets.
+ */
+export function mapOriginalSpanToMasked(
+  origStart: number,
+  origEnd: number,
+  replacements: readonly OffsetReplacement[],
+  maskedText?: string
+): { maskedStart: number; maskedEnd: number } {
+  let maskedStart = mapSingleOriginalOffset(origStart, false, replacements);
+  let maskedEnd = Math.max(
+    maskedStart,
+    mapSingleOriginalOffset(origEnd, true, replacements)
+  );
+  if (typeof maskedText === "string") {
+    maskedStart = Math.max(0, Math.min(maskedStart, maskedText.length));
+    maskedEnd = Math.max(maskedStart, Math.min(maskedEnd, maskedText.length));
+  }
+  return { maskedStart, maskedEnd };
+}
+
 export function unmaskText(
   text: string,
   replacements: readonly OffsetReplacement[]

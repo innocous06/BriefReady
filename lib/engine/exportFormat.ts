@@ -258,10 +258,16 @@ export function formatClientQuestionsEmail(
 
   const greetingHeader =
     format === "markdown"
-      ? `Subject: Quick questions before we finalize scope and quote\n\nHi there,\n\n${openingText}`
+      ? `**Subject:** Quick questions before we finalize scope and quote\n\nHi there,\n\n${openingText}`
       : `Subject: Quick questions before we finalize scope and quote\n\nHi there,\n\n${openingText}`;
 
-  const numbered = selected.map((q, idx) => `${idx + 1}. ${q.text}`);
+  const numbered = selected.map((q, idx) => {
+    if (format === "markdown") {
+      const label = FIELD_META_BY_ID[q.fieldId]?.label ?? q.fieldId;
+      return `${idx + 1}. **${label}** (*${q.priority} priority*): ${q.text}`;
+    }
+    return `${idx + 1}. ${q.text}`;
+  });
 
   return [greetingHeader, "", numbered.join("\n"), "", closingText].join("\n");
 }
