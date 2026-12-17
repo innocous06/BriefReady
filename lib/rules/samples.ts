@@ -62,3 +62,56 @@ export const SAMPLE_REQUESTS: readonly SampleRequest[] = [
     ].join("\n"),
   },
 ] as const;
+
+export const SAMPLE_CLIENT_REPLIES: Readonly<
+  Record<SampleRequest["id"] | "DEFAULT", string>
+> = {
+  R09: [
+    "Confirmed: skip the blog for v1 and keep the launch deadline at 2026-05-15.",
+    "We want 2 rounds of revisions included and 30 days of post-launch bug support.",
+    "Definition of done: mobile-responsive QA pass on Chrome and Safari with a working contact form.",
+    "Also add patient login, and send staging links to ops@brightstudio.io or +1 (415) 555-0188.",
+  ].join("\n"),
+  R11: [
+    "Goal: online ordering site for artisan sourdough buyers in Austin.",
+    "Pages needed: Home, Daily Menu, Order Online, About, Contact (5 pages).",
+    "Core features: local pickup order form and user login. Build on Shopify.",
+    "Fixed budget is $2,800, launch deadline is 2026-12-26, 2 rounds of revisions, 14 days of post-launch support.",
+    "Reply to owner@crumbbakery.example (+1 512-555-0133).",
+  ].join("\n"),
+  R04: [
+    "Responsibilities: our marketing manager handles final QA sign-off and content uploads; your team handles Webflow setup and DNS deployment.",
+    "Also add an FAQ section and cookie preferences modal if within scope.",
+    "Send staging review invites to qa@ledgerflow.example.com.",
+  ].join("\n"),
+  THREAD_R3: [
+    "Design & branding: follow our Figma brand kit and existing roast packaging typography.",
+    "Content & delivery: our team will supply all copy and product photos by 2026-05-20.",
+    "Definition of done: live on custom domain with mobile QA pass and Lighthouse >= 90. Send preview links to ops@roastcraft.in.",
+  ].join("\n"),
+  DEFAULT: [
+    "Fixed budget is $4,000 and launch deadline is 2026-12-28.",
+    "Include 2 rounds of revisions and 30 days of post-launch bug support.",
+    "Definition of done: live on custom domain after mobile QA sign-off. Also include member login.",
+    "Send staging updates to client-ops@example.com or +1 415-555-0199.",
+  ].join("\n"),
+};
+
+export function getSampleClientReply(
+  originalText: string
+): { sampleKey: SampleRequest["id"] | "DEFAULT"; text: string } {
+  const normalized = originalText.trim();
+  const matched = SAMPLE_REQUESTS.find(
+    (s) =>
+      normalized === s.text.trim() ||
+      (s.id === "R09" && normalized.includes("maya@brightstudio.io")) ||
+      (s.id === "R11" && normalized.includes("bakery ASAP")) ||
+      (s.id === "R04" && normalized.includes("LedgerFlow")) ||
+      (s.id === "THREAD_R3" && normalized.includes("roastcraft.in"))
+  );
+  const sampleKey = matched ? matched.id : "DEFAULT";
+  return {
+    sampleKey,
+    text: SAMPLE_CLIENT_REPLIES[sampleKey],
+  };
+}
