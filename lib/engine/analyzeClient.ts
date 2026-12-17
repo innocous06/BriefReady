@@ -5,6 +5,7 @@ import {
   type AuditVerdictItem,
   type AuditorSummary,
   type BriefAnalysis,
+  type FieldId,
   type SourceRole,
 } from "@/lib/types/brief";
 import { detectNonProjectInput } from "@/lib/engine/inputQuality";
@@ -18,6 +19,11 @@ import {
   buildHybridAnalysis,
   prepareRequestForAI,
 } from "@/lib/engine/pipeline";
+import {
+  buildReplyPriorContext,
+  computeReplyMergePreview,
+  type ReplyMergePreview,
+} from "@/lib/engine/replyMerge";
 import {
   distillThreadForAnalysis,
   getThreadHeaderRangesInDistilled,
@@ -217,6 +223,9 @@ export interface RunAuditorClientOptions {
   fetchFn?: typeof fetch;
   timeoutMs?: number;
   signal?: AbortSignal;
+  targetItemIds?: readonly string[];
+  maskedTextOverride?: string;
+  sourceTextOverride?: string;
 }
 
 export interface RunAuditorClientResult {
@@ -236,7 +245,12 @@ export async function runAuditorPassClient(
   options: RunAuditorClientOptions = {}
 ): Promise<RunAuditorClientResult> {
   const startedAt = Date.now();
-  const auditable = collectAuditableItems(analysis);
+  const allAuditable = collectAuditableItems(analysis);
+  const auditable = options.targetItemIds
+    ? allAuditable.filter((item) => options.targetItemIds!.includes(item.id))
+    : allAuditable;
+  const maskedForAudit = options.maskedTextOverride ?? analysis.maskedText;
+  const rawForAudit = options.sourceTextOverride ?? analysis.originalText;
 
   if (auditable.length === 0) {
     return {
@@ -248,7 +262,7 @@ export async function runAuditorPassClient(
   }
 
   if (options.forceFallback) {
-    const verdicts = runLocalAuditorPass(analysis.originalText, auditable);
+    const verdicts = runLocalAuditorPass(rawForAudit, auditable);
     return {
       verdicts,
       source: "local",
@@ -285,7 +299,7 @@ export async function runAuditorPassClient(
       method: "POST",
       headers,
       body: JSON.stringify({
-        maskedText: analysis.maskedText,
+        maskedText: maskedForAudit,
         items: auditable.slice(0, 30).map((item) => ({
           id: item.id,
           fieldId: item.fieldId,
@@ -315,7 +329,7 @@ export async function runAuditorPassClient(
     }
 
     if (!response.ok || !data || data.fallbackRecommended) {
-      const localVerdicts = runLocalAuditorPass(analysis.originalText, auditable);
+      const localVerdicts = runLocalAuditorPass(rawForAudit, auditable);
       return {
         verdicts: localVerdicts,
         source: "local",
@@ -327,7 +341,7 @@ export async function runAuditorPassClient(
 
     const parsed = AuditResponseSchema.safeParse({ verdicts: data.verdicts });
     if (!parsed.success) {
-      const localVerdicts = runLocalAuditorPass(analysis.originalText, auditable);
+      const localVerdicts = runLocalAuditorPass(rawForAudit, auditable);
       return {
         verdicts: localVerdicts,
         source: "local",
@@ -347,7 +361,7 @@ export async function runAuditorPassClient(
     if (options.signal?.aborted) {
       throw err;
     }
-    const localVerdicts = runLocalAuditorPass(analysis.originalText, auditable);
+    const localVerdicts = runLocalAuditorPass(rawForAudit, auditable);
     return {
       verdicts: localVerdicts,
       source: "local",
@@ -364,4 +378,47 @@ export async function runAuditorPassClient(
       options.signal.removeEventListener("abort", onExternalAbort);
     }
   }
+}
+
+export interface AnalyzeReplyOptions {
+  forceFallback?: boolean;
+  customApiKey?: string;
+  fetchFn?: typeof fetch;
+  timeoutMs?: number;
+  unlockFields?: readonly FieldId[];
+}
+
+export interface AnalyzeReplyResult {
+  replyAnalysis: BriefAnalysis;
+  preview: ReplyMergePreview;
+  fallbackReason?: string;
+}
+
+/**
+ * Analyzes an incremental client follow-up reply using PII-masked prior state
+ * and computes a non-destructive ReplyMergePreview with human edit locks.
+ */
+export async function analyzeClientReply(
+  replyText: string,
+  currentAnalysis: BriefAnalysis,
+  options: AnalyzeReplyOptions = {}
+): Promise<AnalyzeReplyResult> {
+  const priorContext = buildReplyPriorContext(currentAnalysis);
+  const res = await analyzeRequest(replyText, {
+    forceFallback: options.forceFallback,
+    priorContext,
+    customApiKey: options.customApiKey,
+    fetchFn: options.fetchFn,
+    timeoutMs: options.timeoutMs,
+  });
+
+  const preview = computeReplyMergePreview(currentAnalysis, res.analysis, {
+    unlockFields: options.unlockFields,
+  });
+
+  return {
+    replyAnalysis: res.analysis,
+    preview,
+    fallbackReason: res.fallbackReason,
+  };
 }

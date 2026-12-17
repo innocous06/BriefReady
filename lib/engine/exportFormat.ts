@@ -82,7 +82,8 @@ export function getOutOfScopeItems(analysis: BriefAnalysis): VerifiedItem[] {
 function formatFieldItemsLines(
   fieldId: FieldId,
   analysis: BriefAnalysis,
-  format: ExportFormat
+  format: ExportFormat,
+  includeMessageTags = false
 ): string[] {
   const meta = FIELD_META_BY_ID[fieldId];
   const audit = analysis.fields[fieldId];
@@ -111,21 +112,27 @@ function formatFieldItemsLines(
 
   const lines: string[] = [];
   for (const item of active) {
+    const msgTag =
+      includeMessageTags && item.sourceMessageId
+        ? ` [${item.sourceMessageId}]`
+        : "";
     const quotePart = item.evidenceSpan
       ? ` (Source: "${item.evidenceSpan}")`
       : " (Manual entry)";
     if (item.status === "confirmed") {
-      lines.push(`- ${bold(meta.label)}: ${item.value}${quotePart}`);
+      lines.push(`- ${bold(meta.label)}: ${item.value}${msgTag}${quotePart}`);
     } else if (item.status === "contradiction") {
       lines.push(
-        `- ${bold(meta.label)} [CONTRADICTION]: ${item.value}${quotePart}`
+        `- ${bold(meta.label)} [CONTRADICTION]: ${item.value}${msgTag}${quotePart}`
       );
     } else if (item.status === "detected_needs_review") {
       lines.push(
-        `- ${bold(meta.label)} [Detected, needs review]: ${item.value}${quotePart}`
+        `- ${bold(meta.label)} [Detected, needs review]: ${item.value}${msgTag}${quotePart}`
       );
     } else {
-      lines.push(`- ${bold(meta.label)} [Unclear]: ${item.value}${quotePart}`);
+      lines.push(
+        `- ${bold(meta.label)} [Unclear]: ${item.value}${msgTag}${quotePart}`
+      );
     }
   }
   return lines;
@@ -137,6 +144,7 @@ export function formatFullBrief(
 ): string {
   const h1 = (s: string) => (format === "markdown" ? `# ${s}` : s.toUpperCase());
   const h2 = (s: string) => (format === "markdown" ? `## ${s}` : `\n${s.toUpperCase()}`);
+  const includeMessageTags = (analysis.messages?.length ?? 0) > 1;
 
   const lines: string[] = [
     h1("BriefReady Project Brief"),
@@ -147,7 +155,9 @@ export function formatFullBrief(
 
   for (const meta of BRIEF_SCHEMA) {
     if (meta.group === "scope_deliverables") {
-      lines.push(...formatFieldItemsLines(meta.id, analysis, format));
+      lines.push(
+        ...formatFieldItemsLines(meta.id, analysis, format, includeMessageTags)
+      );
     }
   }
 
@@ -158,15 +168,21 @@ export function formatFullBrief(
   } else {
     for (const item of outOfScope) {
       const label = FIELD_META_BY_ID[item.fieldId].label;
+      const msgTag =
+        includeMessageTags && item.sourceMessageId
+          ? ` [${item.sourceMessageId}]`
+          : "";
       const quote = item.evidenceSpan ? ` (Source: "${item.evidenceSpan}")` : "";
-      lines.push(`- ${label}: ${item.value}${quote}`);
+      lines.push(`- ${label}: ${item.value}${msgTag}${quote}`);
     }
   }
 
   lines.push("", h2("Commercial & Delivery Terms"));
   for (const meta of BRIEF_SCHEMA) {
     if (meta.group === "commercial_delivery") {
-      lines.push(...formatFieldItemsLines(meta.id, analysis, format));
+      lines.push(
+        ...formatFieldItemsLines(meta.id, analysis, format, includeMessageTags)
+      );
     }
   }
 
@@ -203,6 +219,7 @@ export function formatDeliverablesChecklist(
       ? "# Confirmed Deliverables Checklist\n"
       : "CONFIRMED DELIVERABLES CHECKLIST\n";
 
+  const includeMessageTags = (analysis.messages?.length ?? 0) > 1;
   const lines: string[] = [header];
   for (const fieldId of BUILDABLE_DELIVERABLE_FIELDS) {
     const fieldItems = deliverables.filter((item) => item.fieldId === fieldId);
@@ -211,8 +228,12 @@ export function formatDeliverablesChecklist(
     lines.push(format === "markdown" ? `## ${label}` : `${label}:`);
     for (const item of fieldItems) {
       const mark = checkedMap[item.id] ? "x" : " ";
+      const msgTag =
+        includeMessageTags && item.sourceMessageId
+          ? ` [${item.sourceMessageId}]`
+          : "";
       const quote = item.evidenceSpan ? ` (Source: "${item.evidenceSpan}")` : "";
-      lines.push(`- [${mark}] ${item.value}${quote}`);
+      lines.push(`- [${mark}] ${item.value}${msgTag}${quote}`);
     }
     lines.push("");
   }
@@ -304,6 +325,8 @@ export function formatAnalysisJson(
       questions: scopedQuestions,
       emailDraft: formatClientQuestionsEmail(analysis, "plain", scope, emailOptions),
       uncoveredSentences: analysis.uncoveredSentences ?? [],
+      ...(analysis.messages ? { messages: analysis.messages } : {}),
+      ...(analysis.mergeHistory ? { mergeHistory: analysis.mergeHistory } : {}),
     },
     null,
     2

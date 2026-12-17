@@ -136,6 +136,16 @@ export const AuditorSummarySchema = z.object({
 });
 export type AuditorSummary = z.infer<typeof AuditorSummarySchema>;
 
+export const MergeDiffActionSchema = z.enum([
+  "promoted",
+  "appended",
+  "superseded",
+  "flagged",
+  "locked",
+  "unchanged",
+]);
+export type MergeDiffAction = z.infer<typeof MergeDiffActionSchema>;
+
 export const MergeDiffEntrySchema = z.object({
   fieldId: FieldIdSchema,
   beforeStatus: ItemStatusSchema,
@@ -144,8 +154,38 @@ export const MergeDiffEntrySchema = z.object({
   afterValue: z.string().optional(),
   sourceMessageId: z.string(),
   lockedByUserEdit: z.boolean().optional(),
+  action: MergeDiffActionSchema.optional(),
+  newItemIds: z.array(z.string()).optional(),
 });
 export type MergeDiffEntry = z.infer<typeof MergeDiffEntrySchema>;
+
+export const AnalysisModeSchema = z.enum(["hybrid", "fallback"]);
+export type AnalysisMode = z.infer<typeof AnalysisModeSchema>;
+
+export const MergedMessageRecordSchema = z.object({
+  id: z.string(),
+  label: z.string(),
+  originalText: z.string(),
+  maskedText: z.string(),
+  replacements: z.array(OffsetReplacementSchema),
+  mode: AnalysisModeSchema,
+  createdAt: z.number(),
+});
+export type MergedMessageRecord = z.infer<typeof MergedMessageRecordSchema>;
+
+export const MergeHistoryEntrySchema = z.object({
+  messageId: z.string(),
+  appliedAt: z.number(),
+  beforeReadiness: z.number(),
+  afterReadiness: z.number(),
+  deltaPoints: z.number(),
+  diffs: z.array(MergeDiffEntrySchema),
+  retiredQuestionIds: z.array(z.string()),
+  retiredQuestionTexts: z.array(z.string()),
+  lockedFieldIds: z.array(FieldIdSchema),
+  newlyConfirmedCount: z.number().int().nonnegative(),
+});
+export type MergeHistoryEntry = z.infer<typeof MergeHistoryEntrySchema>;
 
 export const VerifiedItemSchema = z.object({
   id: z.string(),
@@ -208,7 +248,7 @@ export const UncoveredSentenceSchema = z.object({
 export type UncoveredSentence = z.infer<typeof UncoveredSentenceSchema>;
 
 export const BriefAnalysisSchema = z.object({
-  mode: z.enum(["hybrid", "fallback"]),
+  mode: AnalysisModeSchema,
   originalText: z.string(),
   maskedText: z.string(),
   replacements: z.array(OffsetReplacementSchema),
@@ -221,5 +261,7 @@ export const BriefAnalysisSchema = z.object({
   uncoveredSentences: z.array(UncoveredSentenceSchema).optional(),
   auditor: AuditorSummarySchema.optional(),
   thread: ThreadSummarySchema.optional(),
+  messages: z.array(MergedMessageRecordSchema).optional(),
+  mergeHistory: z.array(MergeHistoryEntrySchema).optional(),
 });
 export type BriefAnalysis = z.infer<typeof BriefAnalysisSchema>;

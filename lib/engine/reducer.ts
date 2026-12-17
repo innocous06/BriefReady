@@ -56,6 +56,11 @@ export interface WorkspaceState {
   emailTone: EmailTone;
   emailOpening: string;
   emailClosing: string;
+  lastMergeUndoSnapshot?: {
+    analysis: BriefAnalysis;
+    priorFieldSnapshots: Partial<Record<FieldId, FieldAudit>>;
+    activeItemId: string | null;
+  } | null;
 }
 
 export const initialWorkspaceState: WorkspaceState = {
@@ -71,6 +76,7 @@ export const initialWorkspaceState: WorkspaceState = {
   emailTone: "professional",
   emailOpening: DEFAULT_EMAIL_COPY.professional.opening,
   emailClosing: DEFAULT_EMAIL_COPY.professional.closing,
+  lastMergeUndoSnapshot: null,
 };
 
 export type WorkspaceAction =
@@ -90,6 +96,7 @@ export type WorkspaceAction =
       text: string;
       start: number;
       end: number;
+      messageId?: string;
     }
   | { type: "DISMISS_GAP_CHIP"; chipId: string }
   | { type: "ADD_GAP_QUESTION"; chipId: string; fieldId: FieldId; text: string }
@@ -124,7 +131,14 @@ export type WorkspaceAction =
       notice?: string;
     }
   | { type: "OVERRIDE_AUDITOR_KEEP"; fieldId: FieldId; itemId: string }
-  | { type: "UPDATE_SPEAKER_ROLE"; speaker: string; role: SourceRole };
+  | { type: "UPDATE_SPEAKER_ROLE"; speaker: string; role: SourceRole }
+  | {
+      type: "APPLY_REPLY_MERGE";
+      mergedAnalysis: BriefAnalysis;
+      retiredQuestionIds?: readonly string[];
+      focusItemId?: string | null;
+    }
+  | { type: "UNDO_LAST_MERGE" };
 
 export function countCleanFallbackHits(
   analysis: BriefAnalysis | null
@@ -195,6 +209,7 @@ function recountAuditorSummary(
   let keptCount = 0;
   for (const fieldId of FIELD_IDS) {
     for (const item of fields[fieldId].items) {
+      if (item.isSuperseded) continue;
       if (item.auditorVerdict === "downgrade") {
         downgradedCount += 1;
       } else if (item.auditorVerdict === "keep") {
@@ -204,9 +219,27 @@ function recountAuditorSummary(
   }
   return {
     ...prev,
+    checkedCount: downgradedCount + keptCount,
     downgradedCount,
     keptCount,
   };
+}
+
+function filterFieldsForM1Coverage(
+  fields: Record<FieldId, FieldAudit>
+): Record<FieldId, FieldAudit> {
+  const out = {} as Record<FieldId, FieldAudit>;
+  for (const fieldId of FIELD_IDS) {
+    const audit = fields[fieldId];
+    out[fieldId] = {
+      fieldId,
+      status: audit.status,
+      items: audit.items.filter(
+        (i) => !i.sourceMessageId || !/^M([2-9]|\d{2,})$/.test(i.sourceMessageId)
+      ),
+    };
+  }
+  return out;
 }
 
 function recomputeAfterFieldChange(
@@ -218,9 +251,13 @@ function recomputeAfterFieldChange(
   const { readinessScore, weightedEarned, weightedTotal } =
     calculateReadiness(nextFields);
   const nextQuestions = syncQuestions(nextFields, state.analysis.questions);
+  const coverageFields =
+    state.analysis.messages && state.analysis.messages.length > 1
+      ? filterFieldsForM1Coverage(nextFields)
+      : nextFields;
   const uncoveredSentences = findUncoveredSentences(
     state.analysis.originalText,
-    collectVerifiedOriginalRanges(nextFields)
+    collectVerifiedOriginalRanges(coverageFields)
   );
 
   return {
@@ -756,20 +793,38 @@ export function briefReducer(
       const trimmed = action.text.trim();
       if (!trimmed) return state;
       const current = state.analysis.fields[action.fieldId];
-      const itemId = `uncovered_${action.fieldId}_${action.start}_${action.end}`;
+      const msgPrefix =
+        action.messageId && action.messageId !== "M1"
+          ? `${action.messageId}_`
+          : "";
+      const itemId = `uncovered_${msgPrefix}${action.fieldId}_${action.start}_${action.end}`;
       if (current.items.some((i) => i.id === itemId)) {
         return { ...state, activeItemId: itemId };
       }
 
       let maskedStart = 0;
       let maskedEnd = 0;
-      const matchingTurn = state.analysis.thread?.isThread
-        ? state.analysis.thread.turns.find(
-            (t) => action.start < t.end && t.start < action.end
-          )
-        : undefined;
+      const targetMsgRecord =
+        action.messageId && action.messageId !== "M1"
+          ? state.analysis.messages?.find((m) => m.id === action.messageId)
+          : undefined;
+      const matchingTurn =
+        !targetMsgRecord && state.analysis.thread?.isThread
+          ? state.analysis.thread.turns.find(
+              (t) => action.start < t.end && t.start < action.end
+            )
+          : undefined;
 
-      if (state.analysis.thread?.isThread) {
+      if (targetMsgRecord) {
+        const mapped = mapOriginalSpanToMasked(
+          action.start,
+          action.end,
+          targetMsgRecord.replacements,
+          targetMsgRecord.maskedText
+        );
+        maskedStart = mapped.maskedStart;
+        maskedEnd = mapped.maskedEnd;
+      } else if (state.analysis.thread?.isThread) {
         const roleOverrides: Record<string, SourceRole> = {};
         for (const sp of state.analysis.thread.speakers) {
           roleOverrides[sp.name] = sp.role;
@@ -823,13 +878,25 @@ export function briefReducer(
         contextClause: trimmed,
         flags: ["manual_user_promotion"],
         isOutOfScope: false,
-        ...(matchingTurn
+        ...(targetMsgRecord
           ? {
-              sourceMessageId: matchingTurn.id,
-              sourceSpeaker: matchingTurn.speaker,
-              sourceRole: matchingTurn.role,
+              sourceMessageId: targetMsgRecord.id,
+              sourceSpeaker: "Client",
+              sourceRole: "client" as const,
             }
-          : {}),
+          : matchingTurn
+            ? {
+                sourceMessageId: matchingTurn.id,
+                sourceSpeaker: matchingTurn.speaker,
+                sourceRole: matchingTurn.role,
+              }
+            : state.analysis.messages && state.analysis.messages.length > 0
+              ? {
+                  sourceMessageId: "M1",
+                  sourceSpeaker: "Client",
+                  sourceRole: "client" as const,
+                }
+              : {}),
       };
       const nextItems = [...current.items, promotedItem];
       const nextFields = {
@@ -1012,7 +1079,7 @@ export function briefReducer(
         }
       }
 
-      const auditorSummary: AuditorSummary = {
+      const baseSummary: AuditorSummary = {
         status: action.status ?? "done",
         source: action.source,
         checkedCount,
@@ -1021,6 +1088,16 @@ export function briefReducer(
         durationMs: action.durationMs,
         notice: action.notice,
       };
+      const auditorSummary: AuditorSummary =
+        !anyMutated &&
+        state.analysis.auditor &&
+        state.analysis.auditor.checkedCount > 0 &&
+        action.status === "skipped"
+          ? {
+              ...state.analysis.auditor,
+              status: "done",
+            }
+          : recountAuditorSummary(nextFields, baseSummary) ?? baseSummary;
 
       if (!anyMutated) {
         return {
@@ -1136,6 +1213,43 @@ export function briefReducer(
             updated.analysis.auditor
           ),
         },
+      };
+    }
+
+    case "APPLY_REPLY_MERGE": {
+      if (!state.analysis) return state;
+      const retiredSet = new Set(action.retiredQuestionIds ?? []);
+      const nextFocusedQuestionId =
+        state.focusedQuestionId && retiredSet.has(state.focusedQuestionId)
+          ? null
+          : state.focusedQuestionId;
+
+      return {
+        ...state,
+        lastMergeUndoSnapshot: {
+          analysis: state.analysis,
+          priorFieldSnapshots: { ...state.priorFieldSnapshots },
+          activeItemId: state.activeItemId,
+        },
+        analysis: action.mergedAnalysis,
+        activeItemId:
+          action.focusItemId !== undefined
+            ? action.focusItemId
+            : state.activeItemId,
+        focusedQuestionId: nextFocusedQuestionId,
+      };
+    }
+
+    case "UNDO_LAST_MERGE": {
+      if (!state.lastMergeUndoSnapshot) return state;
+      const snapshot = state.lastMergeUndoSnapshot;
+      return {
+        ...state,
+        analysis: snapshot.analysis,
+        priorFieldSnapshots: snapshot.priorFieldSnapshots,
+        activeItemId: snapshot.activeItemId,
+        focusedQuestionId: null,
+        lastMergeUndoSnapshot: null,
       };
     }
 
