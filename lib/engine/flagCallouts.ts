@@ -27,6 +27,7 @@ const VAGUE_DECIDE_BY_FIELD: Partial<Record<VerifiedItem["fieldId"], string>> = 
 
 function priorityForFlag(flag: string): number {
   if (flag.startsWith("prompt_injection")) return 100;
+  if (flag.startsWith("non_client_speaker:")) return 85;
   if (
     flag === "conflicting_values" ||
     flag === "contradiction" ||
@@ -35,6 +36,7 @@ function priorityForFlag(flag: string): number {
   ) {
     return 90;
   }
+  if (flag.startsWith("superseded_earlier_turn:")) return 25;
   if (flag.startsWith("check_negation:")) return 80;
   if (flag.startsWith("third_party_reference:")) return 70;
   if (flag.startsWith("scope_too_broad:")) return 60;
@@ -47,9 +49,47 @@ function priorityForFlag(flag: string): number {
 
 export function getFlagCallout(
   flag: string,
-  item?: Pick<VerifiedItem, "fieldId" | "value" | "status" | "auditorReason">
+  item?: Pick<
+    VerifiedItem,
+    | "fieldId"
+    | "value"
+    | "status"
+    | "auditorReason"
+    | "sourceSpeaker"
+    | "sourceRole"
+    | "supersededByMessageId"
+  >
 ): FlagCallout | null {
   const severity = priorityForFlag(flag);
+
+  if (flag.startsWith("non_client_speaker:")) {
+    const speaker =
+      item?.sourceSpeaker ||
+      flag.slice("non_client_speaker:".length).trim() ||
+      "non-client";
+    const roleLabel = item?.sourceRole ?? "freelancer";
+    return {
+      flag,
+      severity,
+      title: `Non-client suggestion (${speaker} - ${roleLabel})`,
+      risk: `Spoken by ${speaker} (${roleLabel}), not the client -- cannot confirm billable scope without client sign-off.`,
+      decide: `Confirm with the client, or switch ${speaker}'s speaker role to Client if misattributed.`,
+    };
+  }
+
+  if (flag.startsWith("superseded_earlier_turn:")) {
+    const newerId =
+      item?.supersededByMessageId ||
+      flag.slice("superseded_earlier_turn:".length).trim() ||
+      "later turn";
+    return {
+      flag,
+      severity,
+      title: `Superseded by ${newerId}`,
+      risk: `Replaced chronologically by a later client update (${newerId}) so it does not trigger a false conflict.`,
+      decide: "No action needed unless you intentionally want to revert to this earlier value.",
+    };
+  }
 
   if (flag.startsWith("prompt_injection")) {
     return {

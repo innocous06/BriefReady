@@ -96,7 +96,13 @@ function formatFieldItemsLines(
   }
 
   const active = audit.items.filter(
-    (item) => !(item.status === "confirmed" && (item.isOutOfScope || item.polarity === "exclude"))
+    (item) =>
+      !item.isSuperseded &&
+      item.status !== "na" &&
+      !(
+        item.status === "confirmed" &&
+        (item.isOutOfScope || item.polarity === "exclude")
+      )
   );
 
   if (active.length === 0) {

@@ -5,6 +5,7 @@ import {
   type AuditVerdictItem,
   type AuditorSummary,
   type BriefAnalysis,
+  type SourceRole,
 } from "@/lib/types/brief";
 import { detectNonProjectInput } from "@/lib/engine/inputQuality";
 import { runRuleOnlyFallback } from "@/lib/engine/fallback";
@@ -17,6 +18,13 @@ import {
   buildHybridAnalysis,
   prepareRequestForAI,
 } from "@/lib/engine/pipeline";
+import {
+  distillThreadForAnalysis,
+  getThreadHeaderRangesInDistilled,
+  MAX_DISTILLED_CHARS,
+  MAX_THREAD_CHARS,
+} from "@/lib/engine/threadDistiller";
+import { parseMessageThread } from "@/lib/engine/threadParser";
 import { z } from "zod";
 
 const DEFAULT_AUDIT_CLIENT_TIMEOUT_MS = 15_000;
@@ -25,6 +33,7 @@ const AuditResponseSchema = z.object({
 });
 
 export const MAX_REQUEST_CHARS = 5000;
+export { MAX_THREAD_CHARS };
 export const MAX_PRIOR_CONTEXT_CHARS = 2000;
 const DEFAULT_TIMEOUT_MS = 20_000;
 
@@ -32,6 +41,7 @@ export interface AnalyzeClientOptions {
   forceFallback?: boolean;
   priorContext?: string;
   customApiKey?: string;
+  speakerRoleOverrides?: Readonly<Record<string, SourceRole>>;
   fetchFn?: typeof fetch;
   timeoutMs?: number;
 }
@@ -48,11 +58,22 @@ export async function analyzeRequest(
   if (!originalText.trim()) {
     throw new Error("Please paste a client request before analyzing.");
   }
-  if (originalText.length > MAX_REQUEST_CHARS) {
+
+  const parsedThread = parseMessageThread(
+    originalText,
+    options.speakerRoleOverrides
+  );
+  const effectiveMaxChars = parsedThread.isThread
+    ? MAX_THREAD_CHARS
+    : MAX_REQUEST_CHARS;
+  if (originalText.length > effectiveMaxChars) {
     throw new Error(
-      `Client request exceeds the ${MAX_REQUEST_CHARS}-character limit.`
+      parsedThread.isThread
+        ? `Message thread exceeds the ${MAX_THREAD_CHARS}-character limit.`
+        : `Client request exceeds the ${MAX_REQUEST_CHARS}-character limit.`
     );
   }
+
   const inputQuality = detectNonProjectInput(originalText);
   if (inputQuality.rejected) {
     throw new Error(
@@ -70,12 +91,28 @@ export async function analyzeRequest(
 
   if (options.forceFallback) {
     return {
-      analysis: runRuleOnlyFallback(originalText),
+      analysis: runRuleOnlyFallback(
+        originalText,
+        options.speakerRoleOverrides
+      ),
       fallbackReason: "Manual fallback mode enabled",
     };
   }
 
-  const prepared = prepareRequestForAI(originalText);
+  const distilled = parsedThread.isThread
+    ? distillThreadForAnalysis(parsedThread, MAX_DISTILLED_CHARS)
+    : null;
+  const textForAI =
+    distilled && distilled.distilledText.trim().length > 0
+      ? distilled.distilledText
+      : parsedThread.isThread
+        ? originalText.slice(0, MAX_DISTILLED_CHARS)
+        : originalText;
+
+  const headerRanges = parsedThread.isThread
+    ? getThreadHeaderRangesInDistilled(parsedThread, distilled)
+    : undefined;
+  const prepared = prepareRequestForAI(textForAI, headerRanges);
   const trimmedPrior = options.priorContext?.trim() ?? "";
   const maskedPriorContext = trimmedPrior
     ? maskPII(trimmedPrior).maskedText
@@ -126,7 +163,10 @@ export async function analyzeRequest(
 
     if (!response.ok || !data || data.fallbackRecommended) {
       return {
-        analysis: runRuleOnlyFallback(originalText),
+        analysis: runRuleOnlyFallback(
+          originalText,
+          options.speakerRoleOverrides
+        ),
         fallbackReason:
           data?.error ??
           (response.ok && jsonParseFailed
@@ -138,13 +178,21 @@ export async function analyzeRequest(
     const parsed = RawExtractionPayloadSchema.safeParse({ items: data.items });
     if (!parsed.success) {
       return {
-        analysis: runRuleOnlyFallback(originalText),
+        analysis: runRuleOnlyFallback(
+          originalText,
+          options.speakerRoleOverrides
+        ),
         fallbackReason: "Invalid response schema from /api/analyze",
       };
     }
 
     return {
-      analysis: buildHybridAnalysis(originalText, parsed.data.items, prepared),
+      analysis: buildHybridAnalysis(
+        originalText,
+        parsed.data.items,
+        prepared,
+        parsedThread.isThread ? { parsed: parsedThread, distilled } : undefined
+      ),
     };
   } catch (err) {
     const reason =
@@ -152,7 +200,10 @@ export async function analyzeRequest(
         ? "AI request timed out"
         : "AI service unreachable";
     return {
-      analysis: runRuleOnlyFallback(originalText),
+      analysis: runRuleOnlyFallback(
+        originalText,
+        options.speakerRoleOverrides
+      ),
       fallbackReason: reason,
     };
   } finally {

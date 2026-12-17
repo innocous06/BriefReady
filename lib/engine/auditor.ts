@@ -124,6 +124,9 @@ const IMPLICIT_CAPABILITY_RULES: readonly ImplicitCapabilityRule[] = [
 export function isAuditableItem(item: VerifiedItem): boolean {
   return (
     item.status === "confirmed" &&
+    !item.isSuperseded &&
+    item.sourceRole !== "freelancer" &&
+    item.sourceRole !== "unknown" &&
     item.userEdited !== true &&
     item.auditorOverriddenByUser !== true &&
     item.isOutOfScope !== true &&

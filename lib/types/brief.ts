@@ -91,9 +91,30 @@ export const MessageTurnSchema = z.object({
   rawText: z.string(),
   start: z.number().int().nonnegative(),
   end: z.number().int().nonnegative(),
+  bodyStart: z.number().int().nonnegative().optional(),
+  bodyEnd: z.number().int().nonnegative().optional(),
   distilled: z.boolean().optional(),
 });
 export type MessageTurn = z.infer<typeof MessageTurnSchema>;
+
+export const ThreadSpeakerSchema = z.object({
+  name: z.string(),
+  role: SourceRoleSchema,
+  turnCount: z.number().int().nonnegative(),
+});
+export type ThreadSpeaker = z.infer<typeof ThreadSpeakerSchema>;
+
+export const ThreadSummarySchema = z.object({
+  isThread: z.boolean(),
+  speakers: z.array(ThreadSpeakerSchema),
+  turns: z.array(MessageTurnSchema),
+  distilled: z.boolean(),
+  originalCharCount: z.number().int().nonnegative(),
+  distilledCharCount: z.number().int().nonnegative(),
+  omittedChatterCount: z.number().int().nonnegative(),
+  omittedOverflowCount: z.number().int().nonnegative(),
+});
+export type ThreadSummary = z.infer<typeof ThreadSummarySchema>;
 
 export const AuditVerdictItemSchema = z.object({
   itemId: z.string().min(1),
@@ -146,6 +167,9 @@ export const VerifiedItemSchema = z.object({
   sourceMessageId: z.string().optional(),
   sourceSpeaker: z.string().optional(),
   sourceRole: SourceRoleSchema.optional(),
+  isSuperseded: z.boolean().optional(),
+  supersededByMessageId: z.string().optional(),
+  preAuthorityStatus: ItemStatusSchema.optional(),
   preAuditStatus: ItemStatusSchema.optional(),
   auditorVerdict: AuditorVerdictValueSchema.optional(),
   auditorReason: z.string().optional(),
@@ -196,5 +220,6 @@ export const BriefAnalysisSchema = z.object({
   weightedTotal: z.number(),
   uncoveredSentences: z.array(UncoveredSentenceSchema).optional(),
   auditor: AuditorSummarySchema.optional(),
+  thread: ThreadSummarySchema.optional(),
 });
 export type BriefAnalysis = z.infer<typeof BriefAnalysisSchema>;

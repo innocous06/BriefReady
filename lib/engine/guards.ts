@@ -3,6 +3,7 @@ import {
   type FieldAudit,
   type FieldId,
   type ItemStatus,
+  type MessageTurn,
   type OffsetReplacement,
   type RawExtractionItem,
   type ScanHint,
@@ -16,6 +17,10 @@ import {
   findVagueMatchesInSpan,
 } from "@/lib/rules/lexicons";
 import { mapMaskedSpanToOriginal, unmaskText } from "@/lib/engine/masker";
+import {
+  mapDistilledSpanToOriginal,
+  type DistilledSegmentMap,
+} from "@/lib/engine/threadDistiller";
 import {
   evidenceSupportsClaim,
   sliceContextClause,
@@ -38,6 +43,11 @@ export interface SafetyGuardOptions {
   idPrefix?: string;
   includeFallbackFlag?: boolean;
   scanHints?: readonly ScanHint[];
+  distilledSegments?: readonly DistilledSegmentMap[];
+  thread?: {
+    isThread: boolean;
+    turns: readonly MessageTurn[];
+  };
 }
 
 const CONTENT_DELIVERY_CUE_REGEX =
@@ -71,18 +81,60 @@ const CAPABILITY_CONFLICT_PATTERNS: ReadonlyArray<{
   { key: "search", regex: /\bsearch\b/i },
 ];
 
+const REVERSIBLE_CAPABILITY_PATTERNS: ReadonlyArray<{
+  key: string;
+  regex: RegExp;
+}> = [
+  ...CAPABILITY_CONFLICT_PATTERNS,
+  { key: "blog", regex: /\bblogs?\b/i },
+  { key: "cms", regex: /\bcms\b/i },
+  { key: "admin_dashboard", regex: /\b(?:admin\s+dashboard|admin\s+panel|dashboard)\b/i },
+  { key: "ecommerce", regex: /\be-?commerce\b/i },
+  { key: "newsletter", regex: /\bnewsletter\b/i },
+  { key: "forum", regex: /\bforums?\b/i },
+  { key: "shop", regex: /\bshop\b/i },
+];
+
+const SINGLE_CARDINALITY_OVERRIDE_FIELDS = new Set<FieldId>([
+  "deadline",
+  "budget",
+  "revisions",
+  "post_launch_support",
+  "content_provider",
+  "definition_of_done",
+]);
+
+function findTurnForOffset(
+  origStart: number,
+  turns: readonly MessageTurn[]
+): MessageTurn | undefined {
+  for (const turn of turns) {
+    if (origStart >= turn.start && origStart <= turn.end) {
+      return turn;
+    }
+  }
+  let nearest: MessageTurn | undefined;
+  for (const turn of turns) {
+    if (turn.start <= origStart) {
+      nearest = turn;
+    }
+  }
+  return nearest ?? turns[0];
+}
+
 interface ClausePiece {
   text: string;
   start: number;
   end: number;
-  separatorBefore: "" | "but" | "with";
+  separatorBefore: "" | "but" | "with" | "clause";
 }
 
 function splitClauseByConnectors(clause: string): ClausePiece[] {
-  const connectorRe = /\b(but|with)\b/gi;
+  const connectorRe =
+    /(?:\b(but|with)\b|[;]|,\s+(?=(?:[a-z]+\s+){0,3}(?:is|are|was|were|will|fixed\s+budget|budget|launch|deadline|revisions?|support|we|our|i|include|includes)\b))/gi;
   const pieces: ClausePiece[] = [];
   let cursor = 0;
-  let pendingSep: "" | "but" | "with" = "";
+  let pendingSep: "" | "but" | "with" | "clause" = "";
   let match: RegExpExecArray | null;
 
   while ((match = connectorRe.exec(clause)) !== null) {
@@ -94,8 +146,10 @@ function splitClauseByConnectors(clause: string): ClausePiece[] {
         separatorBefore: pendingSep,
       });
     }
-    pendingSep = match[1].toLowerCase() as "but" | "with";
-    cursor = match.index;
+    const rawSep = match[1]?.toLowerCase();
+    pendingSep =
+      rawSep === "but" || rawSep === "with" ? rawSep : "clause";
+    cursor = rawSep ? match.index : match.index + match[0].length;
   }
 
   if (cursor < clause.length) {
@@ -175,8 +229,14 @@ function applyCapabilityContradictions(
       const audit = fields[fieldId];
       if (!audit || audit.status === "na") continue;
       for (const item of audit.items) {
-        if (item.status === "na") continue;
-        if (item.flags.some((f) => f.startsWith("third_party_reference:"))) {
+        if (item.status === "na" || item.isSuperseded) continue;
+        if (
+          item.flags.some(
+            (f) =>
+              f.startsWith("third_party_reference:") ||
+              f.startsWith("non_client_speaker:")
+          )
+        ) {
           continue;
         }
         if (!cap.regex.test(item.value) && !cap.regex.test(item.evidenceSpan)) {
@@ -255,12 +315,14 @@ export function detectContradictions(
   const eligibleItems = items.filter(
     (item) =>
       item.status !== "na" &&
+      !item.isSuperseded &&
       item.polarity !== "exclude" &&
       !item.flags.some(
         (f) =>
           f.startsWith("third_party_reference:") ||
           f.startsWith("check_negation:") ||
-          f.startsWith("vague_term:")
+          f.startsWith("vague_term:") ||
+          f.startsWith("non_client_speaker:")
       )
   );
   if (eligibleItems.length < 2) {
@@ -293,14 +355,331 @@ export function detectContradictions(
 }
 
 export function deriveFieldStatus(items: readonly VerifiedItem[]): ItemStatus {
+  const active = items.filter((i) => !i.isSuperseded);
   if (items.length === 0) return "missing";
-  if (items.some((i) => i.status === "contradiction")) return "contradiction";
-  if (items.some((i) => i.status === "detected_needs_review")) {
+  if (active.length === 0) return "na";
+  if (active.some((i) => i.status === "contradiction")) return "contradiction";
+  if (active.some((i) => i.status === "detected_needs_review")) {
     return "detected_needs_review";
   }
-  if (items.some((i) => i.status === "unclear")) return "unclear";
-  if (items.every((i) => i.status === "na")) return "na";
+  if (active.some((i) => i.status === "unclear")) return "unclear";
+  if (active.every((i) => i.status === "na")) return "na";
   return "confirmed";
+}
+
+function normalizeBaseStatusAfterRoleRestore(
+  item: VerifiedItem,
+  cleanedFlags: readonly string[],
+  mode: "hybrid" | "fallback"
+): ItemStatus {
+  if (hasSafetyFlags(cleanedFlags) || item.polarity === "exclude") {
+    return "unclear";
+  }
+  if (
+    item.preAuthorityStatus &&
+    item.preAuthorityStatus !== "unclear" &&
+    item.preAuthorityStatus !== "contradiction"
+  ) {
+    return item.preAuthorityStatus;
+  }
+  return mode === "fallback" ? "detected_needs_review" : "confirmed";
+}
+
+/**
+ * Enforces deterministic source-authority (non-client turns never confirm scope),
+ * cross-turn chronological precedence (later client updates supersede earlier values),
+ * and re-runs contradiction checks across updated field items.
+ * Safely skips items locked by userEdited or auditorOverriddenByUser.
+ */
+export function applyThreadGovernanceToFields(
+  inputFields: Record<FieldId, FieldAudit>,
+  turns: readonly MessageTurn[],
+  mode: "hybrid" | "fallback"
+): Record<FieldId, FieldAudit> {
+  const turnById = new Map<string, MessageTurn>();
+  for (const t of turns) {
+    turnById.set(t.id, t);
+  }
+
+  // Step 1: Stamp speaker roles and enforce source-authority gate
+  const authorityFields = {} as Record<FieldId, FieldAudit>;
+  for (const fieldId of FIELD_IDS) {
+    const audit = inputFields[fieldId];
+    if (!audit) continue;
+    const meta = FIELD_META_BY_ID[fieldId];
+
+    const nextItems = audit.items.map((item): VerifiedItem => {
+      if (item.userEdited || item.auditorOverriddenByUser) {
+        return item;
+      }
+
+      const turn = item.sourceMessageId
+        ? turnById.get(item.sourceMessageId)
+        : findTurnForOffset(item.origStart, turns);
+      if (!turn) {
+        return item;
+      }
+
+      // Reset prior governance mutations cleanly so role toggles stay reversible
+      let cleanedFlags = item.flags.filter(
+        (f) =>
+          !f.startsWith("non_client_speaker:") &&
+          !f.startsWith("superseded_earlier_turn:") &&
+          f !== "conflicting_values" &&
+          !f.startsWith("conflicting_capability:")
+      );
+
+      let restoredStatus = item.status;
+      if (
+        item.isSuperseded ||
+        item.status === "contradiction" ||
+        item.flags.some((f) => f.startsWith("non_client_speaker:"))
+      ) {
+        restoredStatus = normalizeBaseStatusAfterRoleRestore(
+          item,
+          cleanedFlags,
+          mode
+        );
+      }
+
+      if (turn.role !== "client") {
+        const preStatus =
+          item.preAuthorityStatus ??
+          (restoredStatus === "na" ? "confirmed" : restoredStatus);
+        const speakerFlag = `non_client_speaker:${turn.speaker}`;
+        cleanedFlags = [...cleanedFlags, speakerFlag];
+        return {
+          ...item,
+          sourceMessageId: turn.id,
+          sourceSpeaker: turn.speaker,
+          sourceRole: turn.role,
+          isSuperseded: undefined,
+          supersededByMessageId: undefined,
+          preAuthorityStatus: preStatus,
+          status: "unclear",
+          flags: cleanedFlags,
+          question: `${turn.speaker} (${turn.role}) suggested "${item.value}" in ${turn.id}. Did the client confirm this as approved ${meta.label.toLowerCase()}?`,
+        };
+      }
+
+      return {
+        ...item,
+        sourceMessageId: turn.id,
+        sourceSpeaker: turn.speaker,
+        sourceRole: turn.role,
+        isSuperseded: undefined,
+        supersededByMessageId: undefined,
+        preAuthorityStatus: undefined,
+        status: restoredStatus,
+        flags: cleanedFlags,
+      };
+    });
+
+    authorityFields[fieldId] = {
+      fieldId,
+      status: deriveFieldStatus(nextItems),
+      items: nextItems,
+    };
+  }
+
+  // Step 2a: Cross-turn chronological override on single-cardinality fields
+  for (const fieldId of FIELD_IDS) {
+    if (!SINGLE_CARDINALITY_OVERRIDE_FIELDS.has(fieldId)) continue;
+    const audit = authorityFields[fieldId];
+    if (!audit || audit.status === "na") continue;
+
+    const clientCandidates = audit.items.filter((item) => {
+      if (item.userEdited || item.auditorOverriddenByUser) return false;
+      if (item.status === "na" || item.polarity === "exclude") return false;
+      if (item.sourceRole !== "client" || !item.sourceMessageId) return false;
+      return !item.flags.some(
+        (f) =>
+          f.startsWith("third_party_reference:") ||
+          f.startsWith("check_negation:") ||
+          f.startsWith("non_client_speaker:") ||
+          f === "causal_schedule_conflict"
+      );
+    });
+
+    const cleanNewestCandidates = clientCandidates.filter(
+      (i) => !hasSafetyFlags(i.flags)
+    );
+    const pool =
+      cleanNewestCandidates.length > 0 ? cleanNewestCandidates : clientCandidates;
+    if (pool.length < 2 && clientCandidates.length < 2) continue;
+
+    let maxTurnIdx = -1;
+    let maxTurnId = "";
+    for (const item of pool) {
+      const idx = turnById.get(item.sourceMessageId!)?.index ?? -1;
+      if (idx > maxTurnIdx) {
+        maxTurnIdx = idx;
+        maxTurnId = item.sourceMessageId!;
+      }
+    }
+    if (maxTurnIdx <= 0 || !maxTurnId) continue;
+
+    const latestItems = pool.filter(
+      (item) => (turnById.get(item.sourceMessageId!)?.index ?? -1) === maxTurnIdx
+    );
+    const latestNormalizedValues = new Set(
+      latestItems.map((i) => i.value.trim().toLowerCase())
+    );
+
+    const hasEarlierDistinct = clientCandidates.some((item) => {
+      const idx = turnById.get(item.sourceMessageId!)?.index ?? -1;
+      return (
+        idx >= 0 &&
+        idx < maxTurnIdx &&
+        !latestNormalizedValues.has(item.value.trim().toLowerCase())
+      );
+    });
+    if (!hasEarlierDistinct) continue;
+
+    const updatedItems = audit.items.map((item) => {
+      if (item.userEdited || item.auditorOverriddenByUser) return item;
+      if (item.sourceRole !== "client" || !item.sourceMessageId) return item;
+      if (item.status === "na" || item.polarity === "exclude") return item;
+      if (
+        item.flags.some(
+          (f) =>
+            f.startsWith("third_party_reference:") ||
+            f.startsWith("check_negation:") ||
+            f.startsWith("non_client_speaker:") ||
+            f === "causal_schedule_conflict"
+        )
+      ) {
+        return item;
+      }
+      const idx = turnById.get(item.sourceMessageId)?.index ?? -1;
+      if (
+        idx >= 0 &&
+        idx < maxTurnIdx &&
+        !latestNormalizedValues.has(item.value.trim().toLowerCase())
+      ) {
+        return {
+          ...item,
+          preAuthorityStatus: item.preAuthorityStatus ?? item.status,
+          status: "na" as const,
+          isSuperseded: true,
+          supersededByMessageId: maxTurnId,
+        };
+      }
+      return item;
+    });
+
+    authorityFields[fieldId] = {
+      fieldId,
+      status: deriveFieldStatus(updatedItems),
+      items: updatedItems,
+    };
+  }
+
+  // Step 2b: Cross-turn capability reversal on core_features & pages_sections
+  const scopeFieldIds: FieldId[] = ["core_features", "pages_sections"];
+  for (const cap of REVERSIBLE_CAPABILITY_PATTERNS) {
+    const matched: Array<{
+      fieldId: FieldId;
+      item: VerifiedItem;
+      turnIdx: number;
+      isNegated: boolean;
+    }> = [];
+
+    for (const fieldId of scopeFieldIds) {
+      const audit = authorityFields[fieldId];
+      if (!audit || audit.status === "na") continue;
+      for (const item of audit.items) {
+        if (item.userEdited || item.auditorOverriddenByUser) continue;
+        if (item.status === "na" || item.isSuperseded) continue;
+        if (item.sourceRole !== "client" || !item.sourceMessageId) continue;
+        if (
+          item.flags.some(
+            (f) =>
+              f.startsWith("third_party_reference:") ||
+              f.startsWith("non_client_speaker:")
+          )
+        ) {
+          continue;
+        }
+        if (!cap.regex.test(item.value) && !cap.regex.test(item.evidenceSpan)) {
+          continue;
+        }
+        const turnIdx = turnById.get(item.sourceMessageId)?.index ?? -1;
+        if (turnIdx < 0) continue;
+        const isNegated =
+          item.polarity === "exclude" ||
+          item.flags.some((f) => f.startsWith("check_negation:"));
+        matched.push({ fieldId, item, turnIdx, isNegated });
+      }
+    }
+
+    const hasPos = matched.some((m) => !m.isNegated);
+    const hasNeg = matched.some((m) => m.isNegated);
+    if (!hasPos || !hasNeg) continue;
+
+    const maxTurnIdx = Math.max(...matched.map((m) => m.turnIdx));
+    const latestOnCap = matched.filter((m) => m.turnIdx === maxTurnIdx);
+    const latestAllPositive = latestOnCap.every((m) => !m.isNegated);
+    const latestAllNegative = latestOnCap.every((m) => m.isNegated);
+    if (!latestAllPositive && !latestAllNegative) {
+      // Conflicting polarities within the same latest turn stay a contradiction
+      continue;
+    }
+
+    const targetIdSet = new Set<string>();
+    const supTurnId = latestOnCap[0].item.sourceMessageId!;
+    for (const m of matched) {
+      if (m.turnIdx < maxTurnIdx && m.isNegated !== latestOnCap[0].isNegated) {
+        targetIdSet.add(`${m.fieldId}:${m.item.id}`);
+      }
+    }
+    if (targetIdSet.size === 0) continue;
+
+    for (const fieldId of scopeFieldIds) {
+      const audit = authorityFields[fieldId];
+      let changed = false;
+      const nextItems = audit.items.map((item) => {
+        if (!targetIdSet.has(`${fieldId}:${item.id}`)) return item;
+        changed = true;
+        return {
+          ...item,
+          preAuthorityStatus: item.preAuthorityStatus ?? item.status,
+          status: "na" as const,
+          isSuperseded: true,
+          supersededByMessageId: supTurnId,
+        };
+      });
+      if (changed) {
+        authorityFields[fieldId] = {
+          fieldId,
+          status: deriveFieldStatus(nextItems),
+          items: nextItems,
+        };
+      }
+    }
+  }
+
+  // Step 3: Re-run contradiction & capability conflict detection cleanly
+  const finalFields = {} as Record<FieldId, FieldAudit>;
+  for (const fieldId of FIELD_IDS) {
+    const audit = authorityFields[fieldId];
+    if (audit.status === "na") {
+      finalFields[fieldId] = audit;
+      continue;
+    }
+    const shouldCheckContradictions =
+      mode === "hybrid" || FALLBACK_CONTRADICTION_FIELDS.has(fieldId);
+    const contradictionChecked = shouldCheckContradictions
+      ? detectContradictions(fieldId, audit.items)
+      : audit.items;
+    finalFields[fieldId] = {
+      fieldId,
+      status: deriveFieldStatus(contradictionChecked),
+      items: contradictionChecked,
+    };
+  }
+
+  return applyCapabilityContradictions(finalFields);
 }
 
 export function evaluateSafetyGuards(
@@ -370,12 +749,27 @@ export function evaluateSafetyGuards(
       return;
     }
 
-    const { origStart, origEnd } = mapMaskedSpanToOriginal(
+    const mappedMask = mapMaskedSpanToOriginal(
       match.start,
       match.end,
       replacements,
-      originalText
+      options?.distilledSegments ? undefined : originalText
     );
+    const { origStart, origEnd } = options?.distilledSegments
+      ? mapDistilledSpanToOriginal(
+          mappedMask.origStart,
+          mappedMask.origEnd,
+          options.distilledSegments,
+          originalText
+        )
+      : mappedMask;
+
+    if (options?.thread?.isThread && options.thread.turns.length > 0) {
+      const turn = findTurnForOffset(origStart, options.thread.turns);
+      if (turn && typeof turn.bodyStart === "number" && origEnd <= turn.bodyStart) {
+        return;
+      }
+    }
 
     const flags: string[] = includeFallbackFlag ? ["fallback_mode"] : [];
 
@@ -461,10 +855,15 @@ export function evaluateSafetyGuards(
     });
   });
 
+  const isThreadMode = Boolean(
+    options?.thread?.isThread && options.thread.turns.length > 0
+  );
+
   const fields = {} as Record<FieldId, FieldAudit>;
   for (const fieldId of FIELD_IDS) {
     const shouldCheckContradictions =
-      mode === "hybrid" || FALLBACK_CONTRADICTION_FIELDS.has(fieldId);
+      !isThreadMode &&
+      (mode === "hybrid" || FALLBACK_CONTRADICTION_FIELDS.has(fieldId));
     const contradictionChecked = shouldCheckContradictions
       ? detectContradictions(fieldId, grouped[fieldId])
       : grouped[fieldId];
@@ -481,18 +880,25 @@ export function evaluateSafetyGuards(
     };
   }
 
-  const capabilityChecked = applyCapabilityContradictions(fields);
-  if (!options?.scanHints || options.scanHints.length === 0) {
-    return capabilityChecked;
+  const governedFields = isThreadMode
+    ? applyThreadGovernanceToFields(
+        fields,
+        options!.thread!.turns,
+        mode
+      )
+    : applyCapabilityContradictions(fields);
+
+  if (options?.scanHints && options.scanHints.length > 0) {
+    return applyCausalAssetLaunchConflicts(
+      originalText,
+      maskedText,
+      replacements,
+      options.scanHints,
+      governedFields,
+      options
+    );
   }
-  return applyCausalAssetLaunchConflicts(
-    originalText,
-    maskedText,
-    replacements,
-    options.scanHints,
-    capabilityChecked,
-    options
-  );
+  return governedFields;
 }
 
 export function applyCausalAssetLaunchConflicts(
@@ -621,12 +1027,20 @@ export function applyCausalAssetLaunchConflicts(
     );
     if (alreadyInDeadline) continue;
 
-    const { origStart, origEnd } = mapMaskedSpanToOriginal(
+    const mappedCausal = mapMaskedSpanToOriginal(
       entry.hint.start,
       entry.hint.end,
       replacements,
-      originalText
+      options?.distilledSegments ? undefined : originalText
     );
+    const { origStart, origEnd } = options?.distilledSegments
+      ? mapDistilledSpanToOriginal(
+          mappedCausal.origStart,
+          mappedCausal.origEnd,
+          options.distilledSegments,
+          originalText
+        )
+      : mappedCausal;
 
     nextDeadlineItems.push({
       id: `causal_asset_${nextDeadlineItems.length + 1}`,

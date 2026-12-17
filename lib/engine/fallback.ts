@@ -1,14 +1,21 @@
 import nlp from "compromise";
-import {
-  FIELD_IDS,
-  type BriefAnalysis,
-  type FieldAudit,
-  type FieldId,
+import type {
+  BriefAnalysis,
+  FieldAudit,
+  FieldId,
+  SourceRole,
 } from "@/lib/types/brief";
 import { FALLBACK_KEYWORD_ROUTER } from "@/lib/rules/lexicons";
 import { detectNonProjectInput } from "@/lib/engine/inputQuality";
-import { maskPII } from "@/lib/engine/masker";
+import { mapMaskedSpanToOriginal, maskPII } from "@/lib/engine/masker";
 import { scanMaskedText } from "@/lib/engine/scanner";
+import { parseMessageThread } from "@/lib/engine/threadParser";
+import {
+  distillThreadForAnalysis,
+  getThreadHeaderRangesInDistilled,
+  MAX_DISTILLED_CHARS,
+  spanOverlapsAnyRange,
+} from "@/lib/engine/threadDistiller";
 import {
   sliceContextClause,
   sliceContextClauseWithOffsets,
@@ -110,14 +117,32 @@ function isDeadlineStrictlyAnchored(
   return ANCHORED_DEADLINE_BEFORE_REGEX.test(beforeSpan);
 }
 
-export function runRuleOnlyFallback(originalText: string): BriefAnalysis {
-  const { maskedText, replacements } = maskPII(originalText);
+export function runRuleOnlyFallback(
+  originalText: string,
+  speakerRoleOverrides?: Readonly<Record<string, SourceRole>>
+): BriefAnalysis {
+  const parsed = parseMessageThread(originalText, speakerRoleOverrides);
+  const distilled = parsed.isThread
+    ? distillThreadForAnalysis(parsed, MAX_DISTILLED_CHARS)
+    : null;
+  const textToScan = distilled ? distilled.distilledText : originalText;
+  const { maskedText, replacements } = maskPII(textToScan);
 
   if (detectNonProjectInput(originalText).rejected) {
-    const emptyFields = FIELD_IDS.reduce((acc, fieldId) => {
-      acc[fieldId] = { fieldId, status: "missing", items: [] };
-      return acc;
-    }, {} as Record<FieldId, FieldAudit>);
+    const emptyFields: Record<FieldId, FieldAudit> = {
+      project_goal_audience: { fieldId: "project_goal_audience", status: "missing", items: [] },
+      pages_sections: { fieldId: "pages_sections", status: "missing", items: [] },
+      core_features: { fieldId: "core_features", status: "missing", items: [] },
+      design_references: { fieldId: "design_references", status: "missing", items: [] },
+      technical_constraints: { fieldId: "technical_constraints", status: "missing", items: [] },
+      deadline: { fieldId: "deadline", status: "missing", items: [] },
+      budget: { fieldId: "budget", status: "missing", items: [] },
+      content_provider: { fieldId: "content_provider", status: "missing", items: [] },
+      definition_of_done: { fieldId: "definition_of_done", status: "missing", items: [] },
+      revisions: { fieldId: "revisions", status: "missing", items: [] },
+      responsibilities: { fieldId: "responsibilities", status: "missing", items: [] },
+      post_launch_support: { fieldId: "post_launch_support", status: "missing", items: [] },
+    };
     const { readinessScore, weightedEarned, weightedTotal } =
       calculateReadiness(emptyFields);
     return {
@@ -135,7 +160,20 @@ export function runRuleOnlyFallback(originalText: string): BriefAnalysis {
     };
   }
 
-  const scanHints = scanMaskedText(maskedText);
+  const headerRanges = parsed.isThread
+    ? getThreadHeaderRangesInDistilled(parsed, distilled)
+    : [];
+  const isInsideThreadHeader = (maskedStart: number, maskedEnd: number): boolean => {
+    if (headerRanges.length === 0) return false;
+    const mapped = mapMaskedSpanToOriginal(maskedStart, maskedEnd, replacements);
+    return spanOverlapsAnyRange(mapped.origStart, mapped.origEnd, headerRanges);
+  };
+
+  const rawScanHints = scanMaskedText(maskedText);
+  const scanHints =
+    headerRanges.length > 0
+      ? rawScanHints.filter((h) => !isInsideThreadHeader(h.start, h.end))
+      : rawScanHints;
 
   const candidates: SafetyGuardInputItem[] = [];
   const coveredFieldRanges = new Map<FieldId, Array<{ start: number; end: number }>>();
@@ -168,6 +206,9 @@ export function runRuleOnlyFallback(originalText: string): BriefAnalysis {
     spanEnd: number,
     anchored: boolean
   ) => {
+    if (isInsideThreadHeader(spanStart, spanEnd)) {
+      return;
+    }
     markFieldRangeCovered(fieldId, spanStart, spanEnd);
     const clauseSlice = sliceContextClauseWithOffsets(
       maskedText,
@@ -382,6 +423,13 @@ export function runRuleOnlyFallback(originalText: string): BriefAnalysis {
       idPrefix: "fb",
       includeFallbackFlag: true,
       scanHints,
+      distilledSegments: distilled?.segments,
+      thread: parsed.isThread
+        ? {
+            isThread: true,
+            turns: distilled?.turns ?? parsed.turns,
+          }
+        : undefined,
     }
   );
 
@@ -405,5 +453,18 @@ export function runRuleOnlyFallback(originalText: string): BriefAnalysis {
     weightedEarned,
     weightedTotal,
     uncoveredSentences,
+    thread: parsed.isThread
+      ? {
+          isThread: true,
+          speakers: parsed.speakers,
+          turns: distilled?.turns ?? parsed.turns,
+          distilled: distilled?.distilled ?? false,
+          originalCharCount:
+            distilled?.originalCharCount ?? originalText.length,
+          distilledCharCount: distilled?.distilledCharCount ?? maskedText.length,
+          omittedChatterCount: distilled?.omittedChatterCount ?? 0,
+          omittedOverflowCount: distilled?.omittedOverflowCount ?? 0,
+        }
+      : undefined,
   };
 }

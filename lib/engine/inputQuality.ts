@@ -124,6 +124,9 @@ function isKeyboardMashOrVowelless(rawToken: string): boolean {
   return false;
 }
 
+const THREAD_TIMESTAMP_PREFIX_RE =
+  /^\s*(?:\[\d{1,4}[\/-]\d{1,2}[\/-]\d{2,4}(?:,|\s)\s*\d{1,2}:\d{2}(?::\d{2})?(?:\s*[APap][Mm])?\]|\d{1,4}[\/-]\d{1,2}[\/-]\d{2,4}(?:,|\s)\s*\d{1,2}:\d{2}(?::\d{2})?(?:\s*[APap][Mm])?\s*-|\[\d{1,2}:\d{2}(?::\d{2})?(?:\s*[APap][Mm])?\])/gm;
+
 /**
  * Rejects empty, too-short (<3 words), symbol-heavy (<50% alphabetic), or keyboard-mash
  * payloads before calling Gemini or generating spurious fallback hits.
@@ -137,7 +140,8 @@ export function detectNonProjectInput(text: string): InputQualityCheck {
     };
   }
 
-  const words = trimmed.split(/\s+/).filter(Boolean);
+  const normalizedForRatio = trimmed.replace(THREAD_TIMESTAMP_PREFIX_RE, " ").trim();
+  const words = normalizedForRatio.split(/\s+/).filter(Boolean);
   if (words.length < 3) {
     return {
       rejected: true,
@@ -146,7 +150,7 @@ export function detectNonProjectInput(text: string): InputQualityCheck {
     };
   }
 
-  const nonWhitespace = trimmed.replace(/\s+/g, "");
+  const nonWhitespace = normalizedForRatio.replace(/\s+/g, "");
   const alphaMatches = nonWhitespace.match(/\p{L}/gu) ?? [];
   const alphaRatio =
     nonWhitespace.length > 0 ? alphaMatches.length / nonWhitespace.length : 0;

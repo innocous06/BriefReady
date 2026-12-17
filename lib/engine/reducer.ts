@@ -7,13 +7,25 @@ import {
   type ClientQuestion,
   type FieldAudit,
   type FieldId,
+  type SourceRole,
+  type ThreadSpeaker,
   type VerifiedItem,
 } from "@/lib/types/brief";
 import { FIELD_META_BY_ID } from "@/lib/rules/schema";
 import { mapOriginalSpanToMasked } from "@/lib/engine/masker";
-import { deriveFieldStatus, hasSafetyFlags } from "@/lib/engine/guards";
+import {
+  applyThreadGovernanceToFields,
+  deriveFieldStatus,
+  hasSafetyFlags,
+} from "@/lib/engine/guards";
 import { isAuditableItem } from "@/lib/engine/auditor";
 import { isUsableQuestion } from "@/lib/engine/questions";
+import {
+  distillThreadForAnalysis,
+  mapOriginalSpanToDistilled,
+  MAX_DISTILLED_CHARS,
+} from "@/lib/engine/threadDistiller";
+import { parseMessageThread } from "@/lib/engine/threadParser";
 import {
   DEFAULT_EMAIL_COPY,
   type EmailTone,
@@ -111,7 +123,8 @@ export type WorkspaceAction =
       durationMs?: number;
       notice?: string;
     }
-  | { type: "OVERRIDE_AUDITOR_KEEP"; fieldId: FieldId; itemId: string };
+  | { type: "OVERRIDE_AUDITOR_KEEP"; fieldId: FieldId; itemId: string }
+  | { type: "UPDATE_SPEAKER_ROLE"; speaker: string; role: SourceRole };
 
 export function countCleanFallbackHits(
   analysis: BriefAnalysis | null
@@ -747,12 +760,55 @@ export function briefReducer(
       if (current.items.some((i) => i.id === itemId)) {
         return { ...state, activeItemId: itemId };
       }
-      const { maskedStart, maskedEnd } = mapOriginalSpanToMasked(
-        action.start,
-        action.end,
-        state.analysis.replacements,
-        state.analysis.maskedText
-      );
+
+      let maskedStart = 0;
+      let maskedEnd = 0;
+      const matchingTurn = state.analysis.thread?.isThread
+        ? state.analysis.thread.turns.find(
+            (t) => action.start < t.end && t.start < action.end
+          )
+        : undefined;
+
+      if (state.analysis.thread?.isThread) {
+        const roleOverrides: Record<string, SourceRole> = {};
+        for (const sp of state.analysis.thread.speakers) {
+          roleOverrides[sp.name] = sp.role;
+        }
+        const reparsed = parseMessageThread(
+          state.analysis.originalText,
+          roleOverrides
+        );
+        const distilled = distillThreadForAnalysis(
+          reparsed,
+          MAX_DISTILLED_CHARS
+        );
+        const dSpan = mapOriginalSpanToDistilled(
+          action.start,
+          action.end,
+          distilled.segments,
+          distilled.distilledText
+        );
+        if (dSpan.distilledEnd > dSpan.distilledStart) {
+          const mapped = mapOriginalSpanToMasked(
+            dSpan.distilledStart,
+            dSpan.distilledEnd,
+            state.analysis.replacements,
+            state.analysis.maskedText
+          );
+          maskedStart = mapped.maskedStart;
+          maskedEnd = mapped.maskedEnd;
+        }
+      } else {
+        const mapped = mapOriginalSpanToMasked(
+          action.start,
+          action.end,
+          state.analysis.replacements,
+          state.analysis.maskedText
+        );
+        maskedStart = mapped.maskedStart;
+        maskedEnd = mapped.maskedEnd;
+      }
+
       const promotedItem: VerifiedItem = {
         id: itemId,
         fieldId: action.fieldId,
@@ -767,6 +823,13 @@ export function briefReducer(
         contextClause: trimmed,
         flags: ["manual_user_promotion"],
         isOutOfScope: false,
+        ...(matchingTurn
+          ? {
+              sourceMessageId: matchingTurn.id,
+              sourceSpeaker: matchingTurn.speaker,
+              sourceRole: matchingTurn.role,
+            }
+          : {}),
       };
       const nextItems = [...current.items, promotedItem];
       const nextFields = {
@@ -1019,6 +1082,59 @@ export function briefReducer(
         analysis: {
           ...updated.analysis,
           auditor: recountAuditorSummary(nextFields, updated.analysis.auditor),
+        },
+      };
+    }
+
+    case "UPDATE_SPEAKER_ROLE": {
+      if (!state.analysis?.thread?.isThread) return state;
+      const targetKey = action.speaker.trim().toLowerCase();
+      if (!targetKey) return state;
+
+      let matchedSpeaker = false;
+      const nextTurns = state.analysis.thread.turns.map((turn) => {
+        if (turn.speaker.trim().toLowerCase() !== targetKey) {
+          return turn;
+        }
+        matchedSpeaker = true;
+        return {
+          ...turn,
+          role: action.role,
+        };
+      });
+      if (!matchedSpeaker) return state;
+
+      const speakerMap = new Map<string, ThreadSpeaker>();
+      for (const sp of state.analysis.thread.speakers) {
+        const key = sp.name.trim().toLowerCase();
+        speakerMap.set(key, {
+          ...sp,
+          role: key === targetKey ? action.role : sp.role,
+        });
+      }
+
+      const governedFields = applyThreadGovernanceToFields(
+        state.analysis.fields,
+        nextTurns,
+        state.analysis.mode
+      );
+
+      const updated = recomputeAfterFieldChange(state, governedFields);
+      if (!updated.analysis) return updated;
+
+      return {
+        ...updated,
+        analysis: {
+          ...updated.analysis,
+          thread: {
+            ...updated.analysis.thread!,
+            turns: nextTurns,
+            speakers: Array.from(speakerMap.values()),
+          },
+          auditor: recountAuditorSummary(
+            governedFields,
+            updated.analysis.auditor
+          ),
         },
       };
     }
