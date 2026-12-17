@@ -320,10 +320,10 @@ describe("POST /api/analyze", () => {
     });
 
     await analyzeRequest("We need 5 pages.", {
-      customApiKey: "  AIzaTesterOverride12345  ",
+      customApiKey: "  custom-tester-key-override-12345  ",
       fetchFn: fakeFetch as typeof fetch,
     });
-    expect(seenHeaders["x-gemini-api-key"]).toBe("AIzaTesterOverride12345");
+    expect(seenHeaders["x-gemini-api-key"]).toBe("custom-tester-key-override-12345");
 
     await analyzeRequest("We need 5 pages.", {
       fetchFn: fakeFetch as typeof fetch,

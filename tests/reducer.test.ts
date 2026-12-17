@@ -1,7 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { maskPII } from "@/lib/engine/masker";
 import { runRuleOnlyFallback } from "@/lib/engine/fallback";
-import { buildHybridAnalysis } from "@/lib/engine/pipeline";
+import {
+  buildHybridAnalysis,
+  prepareRequestForAI,
+} from "@/lib/engine/pipeline";
 import {
   briefReducer,
   countCleanFallbackHits,
@@ -456,9 +459,9 @@ describe("workspace reducer and deliverables filtering", () => {
     expect(restored.originalValue).toBeUndefined();
   });
 
-  it("ADD_ITEM_FROM_UNCOVERED promotes slice, updates readiness, and clears uncovered range; SET_EMAIL_PREFS customizes email output", () => {
+  it("ADD_ITEM_FROM_UNCOVERED computes real masked offsets, updates readiness, and clears uncovered range; SET_EMAIL_PREFS customizes email output", () => {
     const text =
-      "We need a Contact form. Users expect single sign-on via Okta before rollout.";
+      "Contact maya@brightstudio.io today. Users expect single sign-on via Okta before rollout.";
     const analysis = runRuleOnlyFallback(text);
     let state = briefReducer(initialWorkspaceState, {
       type: "SET_ANALYSIS",
@@ -466,8 +469,10 @@ describe("workspace reducer and deliverables filtering", () => {
     });
 
     const uncoveredBefore = state.analysis!.uncoveredSentences ?? [];
-    expect(uncoveredBefore.length).toBeGreaterThan(0);
-    const target = uncoveredBefore[0];
+    const target = uncoveredBefore.find((u) =>
+      u.text.includes("single sign-on via Okta")
+    )!;
+    expect(target).toBeDefined();
 
     state = briefReducer(state, {
       type: "ADD_ITEM_FROM_UNCOVERED",
@@ -478,6 +483,11 @@ describe("workspace reducer and deliverables filtering", () => {
     });
 
     expect(state.analysis!.fields.technical_constraints.status).toBe("confirmed");
+    const addedItem = state.analysis!.fields.technical_constraints.items[0];
+    expect(addedItem.maskedStart).toBeGreaterThan(0);
+    expect(
+      state.analysis!.maskedText.slice(addedItem.maskedStart, addedItem.maskedEnd)
+    ).toBe(target.text);
     expect(
       (state.analysis!.uncoveredSentences ?? []).some(
         (u) => u.start === target.start && u.end === target.end
@@ -499,5 +509,121 @@ describe("workspace reducer and deliverables filtering", () => {
       }
     );
     expect(email).toContain("Before finalizing scope and timeline");
+  });
+
+  it("APPLY_AUDITOR_VERDICTS downgrades unedited items, respects userEdited locks, and OVERRIDE_AUDITOR_KEEP persists", () => {
+    const prepared = prepareRequestForAI(
+      "Need Home page and user login. Budget is $3,500."
+    );
+    const analysis = buildHybridAnalysis(
+      "Need Home page and user login. Budget is $3,500.",
+      [
+        {
+          fieldId: "pages_sections",
+          value: "Home page",
+          polarity: "include",
+          proposedStatus: "confirmed",
+          evidenceSpan: "Home page",
+        },
+        {
+          fieldId: "core_features",
+          value: "user login",
+          polarity: "include",
+          proposedStatus: "confirmed",
+          evidenceSpan: "user login",
+        },
+        {
+          fieldId: "budget",
+          value: "$3,500",
+          polarity: "include",
+          proposedStatus: "confirmed",
+          evidenceSpan: "$3,500",
+        },
+      ],
+      prepared
+    );
+
+    let state = briefReducer(initialWorkspaceState, {
+      type: "SET_ANALYSIS",
+      analysis,
+    });
+    const loginItem = state.analysis!.fields.core_features.items[0];
+    const homeItem = state.analysis!.fields.pages_sections.items[0];
+    const budgetItem = state.analysis!.fields.budget.items[0];
+
+    // Lock pages_sections item as user-edited before auditor verdicts arrive
+    state = briefReducer(state, {
+      type: "EDIT_ITEM_VALUE",
+      fieldId: "pages_sections",
+      itemId: homeItem.id,
+      value: "Home landing page",
+    });
+
+    const readinessBeforeAudit = state.analysis!.readinessScore;
+
+    state = briefReducer(state, {
+      type: "APPLY_AUDITOR_VERDICTS",
+      source: "hybrid",
+      verdicts: [
+        {
+          itemId: homeItem.id,
+          verdict: "downgrade",
+          reason: "Should be skipped because userEdited=true",
+          assumptionTag: "should_skip",
+        },
+        {
+          itemId: loginItem.id,
+          verdict: "downgrade",
+          reason: "Authentication needs OAuth/reset/role details.",
+          assumptionTag: "auth_login",
+          suggestedQuestion: "Which login providers and user roles are needed?",
+        },
+        {
+          itemId: budgetItem.id,
+          verdict: "keep",
+          reason: "Explicit scalar budget.",
+        },
+      ],
+    });
+
+    // userEdited Home page stays confirmed and untouched
+    expect(state.analysis!.fields.pages_sections.status).toBe("confirmed");
+    expect(state.analysis!.fields.pages_sections.items[0].auditorVerdict).toBeUndefined();
+
+    // Bare user login is downgraded and lowers readiness
+    const updatedLogin = state.analysis!.fields.core_features.items[0];
+    expect(state.analysis!.fields.core_features.status).toBe("unclear");
+    expect(updatedLogin.preAuditStatus).toBe("confirmed");
+    expect(updatedLogin.auditorVerdict).toBe("downgrade");
+    expect(updatedLogin.flags).toContain("auditor_implicit_assumption:auth_login");
+    expect(state.analysis!.readinessScore).toBeLessThan(readinessBeforeAudit);
+    expect(state.analysis!.auditor?.downgradedCount).toBe(1);
+
+    // Human Override restores confirmed, strips audit flag, and locks against re-downgrade
+    state = briefReducer(state, {
+      type: "OVERRIDE_AUDITOR_KEEP",
+      fieldId: "core_features",
+      itemId: loginItem.id,
+    });
+    const overridden = state.analysis!.fields.core_features.items[0];
+    expect(state.analysis!.fields.core_features.status).toBe("confirmed");
+    expect(overridden.auditorOverriddenByUser).toBe(true);
+    expect(overridden.flags).toEqual([]);
+    expect(state.analysis!.auditor?.downgradedCount).toBe(0);
+
+    // Subsequent auditor pass must not downgrade an overridden item
+    state = briefReducer(state, {
+      type: "APPLY_AUDITOR_VERDICTS",
+      source: "local",
+      verdicts: [
+        {
+          itemId: loginItem.id,
+          verdict: "downgrade",
+          reason: "Should never re-downgrade overridden item",
+          assumptionTag: "auth_login",
+        },
+      ],
+    });
+    expect(state.analysis!.fields.core_features.status).toBe("confirmed");
   });
 });

@@ -184,4 +184,21 @@ describe("rule-only fallback engine", () => {
     );
     expect(sameDay.fields.deadline.status).toBe("contradiction");
   });
+
+  it("tracks distinct offsets when identical currency amounts appear multiple times", () => {
+    const text =
+      "Our competitor charges $500 for hosting. Later team discussed our budget of $500 separately.";
+    const res = runRuleOnlyFallback(text);
+
+    const hits = res.fields.budget.items.filter((i) => i.evidenceSpan === "$500");
+    expect(hits.length).toBeGreaterThanOrEqual(2);
+    const uniqueStarts = new Set(hits.map((h) => h.origStart));
+    expect(uniqueStarts.size).toBeGreaterThanOrEqual(2);
+    expect(
+      hits.some((h) => h.contextClause.toLowerCase().includes("competitor"))
+    ).toBe(true);
+    expect(
+      hits.some((h) => h.contextClause.toLowerCase().includes("budget"))
+    ).toBe(true);
+  });
 });

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   mapMaskedSpanToOriginal,
+  mapOriginalSpanToMasked,
   maskPII,
   unmaskText,
 } from "@/lib/engine/masker";
@@ -61,6 +62,36 @@ describe("masker", () => {
     );
     expect(input.slice(mappedToken2.origStart, mappedToken2.origEnd)).toBe(
       "b@example.org"
+    );
+  });
+
+  it("maps original spans back to masked offsets even across PII replacements", () => {
+    const input =
+      "Reach maya@brightstudio.io today. Users also expect single sign-on via Okta before rollout.";
+    const { maskedText, replacements } = maskPII(input);
+
+    const target = "Users also expect single sign-on via Okta before rollout.";
+    const origStart = input.indexOf(target);
+    const origEnd = origStart + target.length;
+
+    const mapped = mapOriginalSpanToMasked(
+      origStart,
+      origEnd,
+      replacements,
+      maskedText
+    );
+    expect(maskedText.slice(mapped.maskedStart, mapped.maskedEnd)).toBe(target);
+
+    const spanningStart = input.indexOf("Reach");
+    const spanningEnd = input.indexOf("today.") + "today.".length;
+    const mappedSpan = mapOriginalSpanToMasked(
+      spanningStart,
+      spanningEnd,
+      replacements,
+      maskedText
+    );
+    expect(maskedText.slice(mappedSpan.maskedStart, mappedSpan.maskedEnd)).toBe(
+      "Reach [EMAIL_1] today."
     );
   });
 });

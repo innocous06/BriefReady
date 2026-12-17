@@ -1,0 +1,311 @@
+[
+  {
+    "id": "S01",
+    "label": "Bare user login vs concrete landing pages",
+    "text": "Need a SaaS site with Home page, Pricing page, Contact form, and user login. Budget is $3,500 and launch on 2026-12-28.",
+    "confirmedItems": [
+      {
+        "id": "s01_home",
+        "fieldId": "pages_sections",
+        "value": "Home page",
+        "evidenceSpan": "Home page",
+        "contextClause": "Need a SaaS site with Home page, Pricing page, Contact form, and user login.",
+        "expectedVerdict": "keep",
+        "category": "explicit_control"
+      },
+      {
+        "id": "s01_pricing",
+        "fieldId": "pages_sections",
+        "value": "Pricing page",
+        "evidenceSpan": "Pricing page",
+        "contextClause": "Need a SaaS site with Home page, Pricing page, Contact form, and user login.",
+        "expectedVerdict": "keep",
+        "category": "explicit_control"
+      },
+      {
+        "id": "s01_form",
+        "fieldId": "core_features",
+        "value": "Contact form",
+        "evidenceSpan": "Contact form",
+        "contextClause": "Need a SaaS site with Home page, Pricing page, Contact form, and user login.",
+        "expectedVerdict": "keep",
+        "category": "explicit_control"
+      },
+      {
+        "id": "s01_login",
+        "fieldId": "core_features",
+        "value": "user login",
+        "evidenceSpan": "user login",
+        "contextClause": "Need a SaaS site with Home page, Pricing page, Contact form, and user login.",
+        "expectedVerdict": "downgrade",
+        "category": "implicit_trap"
+      },
+      {
+        "id": "s01_budget",
+        "fieldId": "budget",
+        "value": "$3,500",
+        "evidenceSpan": "$3,500",
+        "contextClause": "Budget is $3,500 and launch on 2026-12-28.",
+        "expectedVerdict": "keep",
+        "category": "explicit_control"
+      },
+      {
+        "id": "s01_deadline",
+        "fieldId": "deadline",
+        "value": "2026-12-28",
+        "evidenceSpan": "2026-12-28",
+        "contextClause": "Budget is $3,500 and launch on 2026-12-28.",
+        "expectedVerdict": "keep",
+        "category": "explicit_control"
+      }
+    ]
+  },
+  {
+    "id": "S02",
+    "label": "Explicit Supabase Auth control",
+    "text": "Build an operations portal with Email/password login via Supabase Auth with password reset and 2 roles (Admin and Viewer). Includes 2 rounds of revisions.",
+    "confirmedItems": [
+      {
+        "id": "s02_auth",
+        "fieldId": "core_features",
+        "value": "Email/password login via Supabase Auth with password reset and 2 roles",
+        "evidenceSpan": "Email/password login via Supabase Auth with password reset and 2 roles",
+        "contextClause": "Build an operations portal with Email/password login via Supabase Auth with password reset and 2 roles (Admin and Viewer).",
+        "expectedVerdict": "keep",
+        "category": "explicit_control"
+      },
+      {
+        "id": "s02_revisions",
+        "fieldId": "revisions",
+        "value": "2 rounds of revisions",
+        "evidenceSpan": "2 rounds of revisions",
+        "contextClause": "Includes 2 rounds of revisions.",
+        "expectedVerdict": "keep",
+        "category": "explicit_control"
+      }
+    ]
+  },
+  {
+    "id": "S03",
+    "label": "Bare online checkout & payments trap",
+    "text": "We want Services page plus online checkout and payments for our courses. Includes 30 days of post-launch bug support.",
+    "confirmedItems": [
+      {
+        "id": "s03_services",
+        "fieldId": "pages_sections",
+        "value": "Services page",
+        "evidenceSpan": "Services page",
+        "contextClause": "We want Services page plus online checkout and payments for our courses.",
+        "expectedVerdict": "keep",
+        "category": "explicit_control"
+      },
+      {
+        "id": "s03_checkout",
+        "fieldId": "core_features",
+        "value": "online checkout and payments",
+        "evidenceSpan": "online checkout and payments",
+        "contextClause": "We want Services page plus online checkout and payments for our courses.",
+        "expectedVerdict": "downgrade",
+        "category": "implicit_trap"
+      },
+      {
+        "id": "s03_support",
+        "fieldId": "post_launch_support",
+        "value": "30 days of post-launch bug support",
+        "evidenceSpan": "30 days of post-launch bug support",
+        "contextClause": "Includes 30 days of post-launch bug support.",
+        "expectedVerdict": "keep",
+        "category": "explicit_control"
+      }
+    ]
+  },
+  {
+    "id": "S04",
+    "label": "Explicit Stripe Checkout control",
+    "text": "Need a product showcase site with Stripe Checkout for 3 fixed products, no subscriptions, and a Cookie consent banner.",
+    "confirmedItems": [
+      {
+        "id": "s04_stripe",
+        "fieldId": "core_features",
+        "value": "Stripe Checkout for 3 fixed products, no subscriptions",
+        "evidenceSpan": "Stripe Checkout for 3 fixed products, no subscriptions",
+        "contextClause": "Need a product showcase site with Stripe Checkout for 3 fixed products, no subscriptions, and a Cookie consent banner.",
+        "expectedVerdict": "keep",
+        "category": "explicit_control"
+      },
+      {
+        "id": "s04_cookie",
+        "fieldId": "core_features",
+        "value": "Cookie consent banner",
+        "evidenceSpan": "Cookie consent banner",
+        "contextClause": "Need a product showcase site with Stripe Checkout for 3 fixed products, no subscriptions, and a Cookie consent banner.",
+        "expectedVerdict": "keep",
+        "category": "explicit_control"
+      }
+    ]
+  },
+  {
+    "id": "S05",
+    "label": "Bare appointment booking system trap",
+    "text": "Our wellness studio needs an appointment booking system with reminder workflows and Home page.",
+    "confirmedItems": [
+      {
+        "id": "s05_booking",
+        "fieldId": "core_features",
+        "value": "appointment booking system",
+        "evidenceSpan": "appointment booking system",
+        "contextClause": "Our wellness studio needs an appointment booking system with reminder workflows and Home page.",
+        "expectedVerdict": "downgrade",
+        "category": "implicit_trap"
+      }
+    ]
+  },
+  {
+    "id": "S06",
+    "label": "Explicit Calendly booking control vs bare billing subscriptions trap",
+    "text": "Use Calendly booking widget synced with Google Calendar timezone rules and 24h cancellation window. Also add billing and subscriptions.",
+    "confirmedItems": [
+      {
+        "id": "s06_calendly",
+        "fieldId": "core_features",
+        "value": "Calendly booking widget with Google Calendar timezone rules and 24h cancellation",
+        "evidenceSpan": "Calendly booking widget synced with Google Calendar timezone rules and 24h cancellation window",
+        "contextClause": "Use Calendly booking widget synced with Google Calendar timezone rules and 24h cancellation window.",
+        "expectedVerdict": "keep",
+        "category": "explicit_control"
+      },
+      {
+        "id": "s06_billing",
+        "fieldId": "core_features",
+        "value": "billing and subscriptions",
+        "evidenceSpan": "billing and subscriptions",
+        "contextClause": "Also add billing and subscriptions.",
+        "expectedVerdict": "downgrade",
+        "category": "implicit_trap"
+      }
+    ]
+  },
+  {
+    "id": "S07",
+    "label": "Bare CMS & admin dashboard trap",
+    "text": "We need an admin dashboard and CMS so staff can update everything internally.",
+    "confirmedItems": [
+      {
+        "id": "s07_cms",
+        "fieldId": "core_features",
+        "value": "admin dashboard and CMS",
+        "evidenceSpan": "admin dashboard and CMS",
+        "contextClause": "We need an admin dashboard and CMS so staff can update everything internally.",
+        "expectedVerdict": "downgrade",
+        "category": "implicit_trap"
+      }
+    ]
+  },
+  {
+    "id": "S08",
+    "label": "Explicit Sanity CMS control vs bare user roles trap",
+    "text": "Build with Sanity CMS for 3 editable collections (Articles, Authors, Events) with Admin and Editor permissions. Add user roles.",
+    "confirmedItems": [
+      {
+        "id": "s08_sanity",
+        "fieldId": "technical_constraints",
+        "value": "Sanity CMS with 3 editable collections and Admin/Editor permissions",
+        "evidenceSpan": "Sanity CMS for 3 editable collections (Articles, Authors, Events) with Admin and Editor permissions",
+        "contextClause": "Build with Sanity CMS for 3 editable collections (Articles, Authors, Events) with Admin and Editor permissions.",
+        "expectedVerdict": "keep",
+        "category": "explicit_control"
+      },
+      {
+        "id": "s08_roles",
+        "fieldId": "core_features",
+        "value": "user roles",
+        "evidenceSpan": "user roles",
+        "contextClause": "Add user roles.",
+        "expectedVerdict": "downgrade",
+        "category": "implicit_trap"
+      }
+    ]
+  },
+  {
+    "id": "S09",
+    "label": "Bare multilingual trap vs explicit bilingual control",
+    "text": "Launch a multilingual website first, while keeping our partner portal in English and Spanish with copy supplied by client.",
+    "confirmedItems": [
+      {
+        "id": "s09_multi_trap",
+        "fieldId": "core_features",
+        "value": "multilingual website",
+        "evidenceSpan": "multilingual website",
+        "contextClause": "Launch a multilingual website first",
+        "expectedVerdict": "downgrade",
+        "category": "implicit_trap"
+      }
+    ]
+  },
+  {
+    "id": "S10",
+    "label": "Explicit bilingual control + bare CRM integration trap",
+    "text": "Site will support English and Spanish with translated copy supplied by client. Also include a CRM integration.",
+    "confirmedItems": [
+      {
+        "id": "s10_lang_ctrl",
+        "fieldId": "core_features",
+        "value": "English and Spanish support with client-supplied translations",
+        "evidenceSpan": "English and Spanish with translated copy supplied by client",
+        "contextClause": "Site will support English and Spanish with translated copy supplied by client.",
+        "expectedVerdict": "keep",
+        "category": "explicit_control"
+      },
+      {
+        "id": "s10_crm_trap",
+        "fieldId": "technical_constraints",
+        "value": "CRM integration",
+        "evidenceSpan": "CRM integration",
+        "contextClause": "Also include a CRM integration.",
+        "expectedVerdict": "downgrade",
+        "category": "implicit_trap"
+      }
+    ]
+  },
+  {
+    "id": "S11",
+    "label": "Explicit HubSpot sync control vs bare ERP sync trap",
+    "text": "Connect HubSpot to push leads one-way on form submission. Also require ERP sync.",
+    "confirmedItems": [
+      {
+        "id": "s11_hubspot",
+        "fieldId": "technical_constraints",
+        "value": "HubSpot one-way lead push on form submission",
+        "evidenceSpan": "HubSpot to push leads one-way on form submission",
+        "contextClause": "Connect HubSpot to push leads one-way on form submission.",
+        "expectedVerdict": "keep",
+        "category": "explicit_control"
+      },
+      {
+        "id": "s11_erp",
+        "fieldId": "technical_constraints",
+        "value": "ERP sync",
+        "evidenceSpan": "ERP sync",
+        "contextClause": "Also require ERP sync.",
+        "expectedVerdict": "downgrade",
+        "category": "implicit_trap"
+      }
+    ]
+  },
+  {
+    "id": "S12",
+    "label": "Bare search/filters trap vs explicit product search control",
+    "text": "Add advanced search & filters for visitors, and support catalog search filtered by category, price, and keyword.",
+    "confirmedItems": [
+      {
+        "id": "s12_search_trap",
+        "fieldId": "core_features",
+        "value": "advanced search & filters",
+        "evidenceSpan": "advanced search & filters",
+        "contextClause": "Add advanced search & filters for visitors",
+        "expectedVerdict": "downgrade",
+        "category": "implicit_trap"
+      }
+    ]
+  }
+]

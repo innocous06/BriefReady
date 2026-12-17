@@ -4,10 +4,11 @@
 
 # BriefReady
 
-**Team AXILLA · TryHackingMe Round 2**
+**Team AXILLA - TryHackingMe Round 2**
 
 *Scope redliner prototype for freelancers and small agencies*
-**Core Invariant:** The AI may suggest. Deterministic code checks grounding and safety. The human signs off.*
+
+**Core Invariant:** *The AI may suggest. Deterministic code checks grounding and safety. The human signs off.*
 
 <p>
   <img src="./docs/badges/nextjs.svg" alt="Next.js 16.4" />
@@ -63,9 +64,9 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the 9-step pipeline, offset
 | Suite / Mode | Result | Recorded Metrics & Scope |
 | :--- | :--- | :--- |
 | **Unit test suite (`npm test`)** | **`13` test files, `72` tests passing** | Vitest suite covering PII masking/unmasking + UTF-16 surrogate checks, index-mapped smart quotes + weak citations, `detectNonProjectInput()`, `chrono-node` + regex scanning, newline isolation, prompt-injection & safety guards (`pages_sections` concept guard, capability conflicts, causal asset-vs-launch checks), uncovered sentence scanning, `flagCallouts` Risk/Decide map, opt-in `gapChips`, contradiction resolution, strict fallback anchoring & batch confirm, reducer state transitions (`RESTORE_ITEM_VALUE`, unmapped promotion, email tones), question scope filtering, highlight segmenting, and `/api/analyze` route validation/JSON repair/50%-budget retry/`empty_ai_output` fallback/custom-key header/rate-limiting. |
-| **12-request synthetic evaluation — `fallback` (`runRuleOnlyFallback`)** | **False Confirmation `0.0%` (`0/104`)** | Missing-Field Recall **`97.5%` (`79/81`)**, Guard Trap Block Rate **`100.0%` (`22/22`)**, Avg Latency **`14.37 ms`** (`npm run eval -- --verbose`). |
-| **12-request synthetic evaluation — `hybrid` (`gemini-3.5-flash-lite`, `thinking_level: "minimal"`)** | **False Confirmation `0.0%` (`0/104`)** | Missing-Field Recall **`100.0%` (`81/81`)**, Guard Trap Block Rate **`100.0%` (`22/22`)**, Avg Latency **`1426.60 ms - 4237.24 ms`** across clean runs (see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for Free-tier omission variance). |
-| **12-request synthetic evaluation — `baseline` (`gemini-3.5-flash-lite`, unconstrained generic prompt, no guards)** | **False Confirmation `22.1%` (`23/104`)** | Missing-Field Recall **`87.7%` (`71/81`)**, Guard Trap Block Rate **`36.4%` (`8/22`)**, Avg Latency **`5616.80 ms`** (see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)). |
+| **12-request synthetic evaluation - `fallback` (`runRuleOnlyFallback`)** | **False Confirmation `0.0%` (`0/104`)** | Missing-Field Recall **`97.5%` (`79/81`)**, Guard Trap Block Rate **`100.0%` (`22/22`)**, Avg Latency **`14.37 ms`** (`npm run eval -- --verbose`). |
+| **12-request synthetic evaluation - `hybrid` (`gemini-3.5-flash-lite`, `thinking_level: "minimal"`)** | **False Confirmation `0.0%` (`0/104`)** | Missing-Field Recall **`100.0%` (`81/81`)**, Guard Trap Block Rate **`100.0%` (`22/22`)**, Avg Latency **`1426.60 ms - 4237.24 ms`** across clean runs (see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for Free-tier omission variance). |
+| **12-request synthetic evaluation - `baseline` (`gemini-3.5-flash-lite`, unconstrained generic prompt, no guards)** | **False Confirmation `22.1%` (`23/104`)** | Missing-Field Recall **`87.7%` (`71/81`)**, Guard Trap Block Rate **`36.4%` (`8/22`)**, Avg Latency **`5616.80 ms`** (see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)). |
 
 ---
 
