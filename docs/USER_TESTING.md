@@ -69,3 +69,7 @@ Team: AXILLA | Events: TryHackingMe Round 2 (10-13 Dec 2026) & Round 3 (16-19 De
   - **Thread Engine Walkthrough:** Loaded `Sample 4: Multi-Turn Thread` on `/workspace` -> verified `Priya: Client (6)` and `Dev: Freelancer (3)` role pills, cycled `Dev` (`Freelancer -> Unknown -> Client -> Freelancer`), verified turn provenance tags (`T5`/`T6`), `Superseded by T6` indicator, Pass-2 Auditor badge, and `/` landing Sample 4 thread counter (`Thread: 9 turns, 2 speakers`).
   - **Reply Merge Walkthrough:** Loaded `Sample 2 (R09)` on `/workspace` -> edited `Deadline` (`Edited by you`) -> opened `Add Client Reply` -> clicked `Load Sample Client Reply` -> verified Merge Diff (`44% -> 59%` Readiness, `"Protected by your manual edit"`, `"Questions to Auto-Retire"`) -> applied merge -> verified `M1` & `M2` Redliner tabs, `M2` provenance badges/slices, non-blocking Pass-2 Auditor pass on `M2`, and 1-click `Undo` (`59% -> 44%`).
 - **Round 3 Practitioner Re-Testing Status:** Automated verification and script-driven walkthroughs completed on Dec 17, 2026; dedicated Round 3 human practitioner re-testing sessions are pending and will be logged separately if conducted before final submission freeze.
+
+### Round 3 Live Human Testing
+
+[PLACEHOLDER: Round 3 live practitioner walkthroughs scheduled for Dec 18, 2026 - log feedback on Auditor Pass, Multi-Message Thread Engine, and Client Reply Merge before final freeze]
