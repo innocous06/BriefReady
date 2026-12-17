@@ -4,7 +4,7 @@
 
 # BriefReady
 
-**Team AXILLA - TryHackingMe Round 2**
+**Team AXILLA - TryHackingMe Round 3**
 
 *Scope redliner prototype for freelancers and small agencies*
 
@@ -14,14 +14,14 @@
   <img src="./docs/badges/nextjs.svg" alt="Next.js 16.4" />
   <img src="./docs/badges/typescript.svg" alt="TypeScript 5" />
   <img src="./docs/badges/cloudflare.svg" alt="Cloudflare Workers" />
-  <img src="./docs/badges/unit-tests.svg" alt="Unit Tests 72/72" />
+  <img src="./docs/badges/unit-tests.svg" alt="Unit Tests 97/97" />
   <img src="./docs/badges/guard-traps.svg" alt="Guard Traps 22/22" />
   <img src="./docs/badges/stateless.svg" alt="Zero-DB Stateless" />
 </p>
 
 **Live Deployment:** [`https://briefready.imocous.workers.dev`](https://briefready.imocous.workers.dev)
 
-**Routes:** Editorial landing page at `/`  -> interactive scope workspace at `/workspace`.
+**Routes:** Editorial landing page at `/` -> interactive scope workspace at `/workspace`.
 
 <br />
 
@@ -36,26 +36,25 @@
 | Editorial Landing & Instant-Start Composer (`/`) | Prioritized Client Questions & Export (`/workspace`) |
 | :---: | :---: |
 | <img src="./docs/screenshots/01-landing.png" alt="BriefReady Editorial Landing Page and Instant-Start Composer" width="100%" /> | <img src="./docs/screenshots/03-questions.png" alt="BriefReady Prioritized Client Questions and Export Controls" width="100%" /> |
-| *Single-page `/` composer captures messy client text + project type and hands off via `sessionStorage` (`briefready_pending_intake`) straight into `/workspace`.* | *`Client Email` tab with `Full Intake` vs. `This Message Only` toggle, `Focus (1-by-1)`, and `.json` + Print/PDF exports alongside the anchored `slice[start..end]` inspector.* |
+| *Single-page `/` composer captures messy client requests or multi-turn threads + project type and hands off via `sessionStorage` (`briefready_pending_intake`) straight into `/workspace`.* | *`Client Email` tab with `Full Intake` vs. `This Message Only` toggle, `Focus (1-by-1)`, `"Got a reply? Merge client answers"`, and Plain/Markdown/`.json`/Print exports.* |
 
 ---
 
 ## Problem
 
-Freelancers and small teams often receive unstructured project requests over email, WhatsApp, or DMs that omit page counts, feature scope, content ownership, deadlines, or acceptance criteria. General-purpose chatbots silently invent missing details and present assumptions in the same confident tone as client-stated facts. BriefReady keeps the client's original wording visible and separates confirmed facts from vague wording, exclusions, contradictions, and unresolved decisions before quoting.
+Freelancers and small teams receive unstructured project requests across email, WhatsApp, and multi-speaker DMs that omit page counts, feature scope, content ownership, deadlines, or acceptance criteria. General-purpose chatbots silently invent missing details and present assumptions in the same confident tone as client facts. BriefReady keeps every original message visible and separates confirmed facts from implicit assumptions, non-client pitches, contradictions, and unresolved decisions before quoting.
+
 ---
 
 ## How It Works & Key Features
 
-1. **Landing Intake & Workspace (`/`, `/workspace`):** Single-page `/` composer captures messy client text + project type and hands off (`briefready_pending_intake`) straight into `/workspace` with auto-analysis, `.txt`/`.md` file drag-and-drop (explicitly flagging >5,000-char inputs without silent truncation), and upfront `detectNonProjectInput()` rejection.
-2. **Reversible PII Masking (`maskPII`):** Masks emails, phones, and URLs with surrogate-safe offsets (`splitsSurrogate`) in the browser across the 5,000-char request and optional 2,000-char Prior Context box.
-3. **Browser Rule Scan (`scanMaskedText`):** Runs regex and `chrono-node` hints before calling `POST /api/analyze`.
-4. **Structured Extraction (`gemini-3.5-flash-lite`):** Uses `store: false`, `thinking_level: "minimal"` (Free API tier; Paid tier for production), `<think>`/truncated JSON repair + 50%-budget retry gate, an empty-extraction guard (`empty_ai_output` when `0` items are returned on `>= 2` concrete scan hints), and an optional session-only `x-gemini-api-key` header override.
-5. **Deterministic Guards (`evaluateSafetyGuards`):** Index-mapped smart-quote normalization (`CHAR_MAP` + `map[i]`), verbatim quote verification in primary `maskedText`, clause-local directional negation split, weak-citation blocking, broad `pages_sections` guard, causal asset-vs-launch schedule conflict checks, prompt-injection stripping, and single-cardinality contradiction checks.
-6. **Interactive Scope Redliner:** Single anchored bottom inspector bar with `slice[start..end]` proof and plain-English `Risk:` / `Decide:` callouts (`flagCallouts`), responsive 2-column desktop dock (`>= 1280px`), `Show unmapped` sentence scanner, opt-in `Usually Needed` `gapChips`, clickable Readiness filters, Light/Dark modes, Out of Scope separation, `Full Intake` vs. `This Message Only` toggle, `Focus (1-by-1)` + email tone/opening/closing controls, `.json` + Print/PDF exports, and clipboard fallback modal.
-7. **Rule-Only Fallback (`runRuleOnlyFallback`):** Runs 100% locally through `evaluateSafetyGuards()`; confirms only strictly anchored zero-flag facts (`budget`, launch `deadline`, `revisions`, `post_launch_support`) while keeping other hits `"detected_needs_review"` with 1-click `"Confirm All Clean Hits"`.
+1. **Scope Redliner & Local PII Masking (`/`, `/workspace`):** Masks emails, phones, and URLs with surrogate-safe offsets (`maskPII`) locally across `<=5,000`-char briefs and `<=2,000`-char Prior Context, scores 27-point Readiness, supports `.txt`/`.md` uploads, `detectNonProjectInput()`, session-scoped `x-gemini-api-key` overrides, and a 100% local `runRuleOnlyFallback()` toggle (`20s` analyze / `15s` audit failover).
+2. **Verbatim Grounding & Safety Guards (`verifier.ts`, `guards.ts`):** Normalizes smart formatting with character projection (`CHAR_MAP` + `map[i]`), rejects ungrounded/stopword claims, isolates `but`/`with`/comma clauses against false negation bleed, blocks prompt injections and competitor traps, and separates Confirmed Deliverables from Explicitly Out of Scope.
+3. **Improvement 1 - Non-Blocking Auditor Pass & Decision Diff (`POST /api/audit`, `auditor.ts`):** Audits surviving confirmed capability items for 7 implicit dependency traps (`auth_login`, `payments_checkout`, `booking_scheduling`, `cms_admin`, `multilingual`, `third_party_integration`, `search_filtering`) with automatic local auditor failover, inline Decision Diff drawer, and 1-click `"Override (Keep Confirmed)"` human lock.
+4. **Improvement 2 - Multi-Message Thread Engine & Big-Chat Distiller (`threadParser.ts`, `threadDistiller.ts`):** Parses WhatsApp, Slack, email, and `Name: message` transcripts while rejecting single-speaker headings, compresses `<=25,000`-char logs into `<=4,800` chars with exact raw offset mapping, excludes turn headers, blocks freelancer suggestions (`non_client_speaker`), resolves chronological overrides, and includes Sample 4 (`THREAD_R3`).
+5. **Improvement 3 - Client Reply Merge (`replyMerge.ts`, `MergeReplyDrawer.tsx`):** Provides `"Add Client Reply"` + 1-click `"Load Sample Client Reply"`, reviewable Merge Diff with Readiness delta, auto-retired open questions, 100% `userEdited` / `auditorOverriddenByUser` / manual-N/A lock protection (with explicit override toggle), `M1`/`M2`/`M3` Redliner provenance tabs, `"Undo"`, and incremental Pass-2 audit over newly confirmed reply items.
 
-See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the 9-step pipeline, offset mapping, and Free-tier privacy mitigations.
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the complete architecture, deterministic guarantees, and Round 3 specs.
 
 ---
 
@@ -63,10 +62,11 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the 9-step pipeline, offset
 
 | Suite / Mode | Result | Recorded Metrics & Scope |
 | :--- | :--- | :--- |
-| **Unit test suite (`npm test`)** | **`13` test files, `72` tests passing** | Vitest suite covering PII masking/unmasking + UTF-16 surrogate checks, index-mapped smart quotes + weak citations, `detectNonProjectInput()`, `chrono-node` + regex scanning, newline isolation, prompt-injection & safety guards (`pages_sections` concept guard, capability conflicts, causal asset-vs-launch checks), uncovered sentence scanning, `flagCallouts` Risk/Decide map, opt-in `gapChips`, contradiction resolution, strict fallback anchoring & batch confirm, reducer state transitions (`RESTORE_ITEM_VALUE`, unmapped promotion, email tones), question scope filtering, highlight segmenting, and `/api/analyze` route validation/JSON repair/50%-budget retry/`empty_ai_output` fallback/custom-key header/rate-limiting. |
-| **12-request synthetic evaluation - `fallback` (`runRuleOnlyFallback`)** | **False Confirmation `0.0%` (`0/104`)** | Missing-Field Recall **`97.5%` (`79/81`)**, Guard Trap Block Rate **`100.0%` (`22/22`)**, Avg Latency **`14.37 ms`** (`npm run eval -- --verbose`). |
-| **12-request synthetic evaluation - `hybrid` (`gemini-3.5-flash-lite`, `thinking_level: "minimal"`)** | **False Confirmation `0.0%` (`0/104`)** | Missing-Field Recall **`100.0%` (`81/81`)**, Guard Trap Block Rate **`100.0%` (`22/22`)**, Avg Latency **`1426.60 ms - 4237.24 ms`** across clean runs (see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for Free-tier omission variance). |
-| **12-request synthetic evaluation - `baseline` (`gemini-3.5-flash-lite`, unconstrained generic prompt, no guards)** | **False Confirmation `22.1%` (`23/104`)** | Missing-Field Recall **`87.7%` (`71/81`)**, Guard Trap Block Rate **`36.4%` (`8/22`)**, Avg Latency **`5616.80 ms`** (see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)). |
+| **Typecheck, Lint & Unit Tests (`npm test`)** | **`17` suites, `97/97` passing** | `npx tsc --noEmit` (`0` errors), `npm run lint` (`0` errors, `0` warnings), and Vitest suite covering PII masking, index-mapped verifier, guards, fallback, auditor pass, thread engine, client reply merge, reducer, exports, and `/api/analyze` + `/api/audit`. |
+| **Core 12-Request Benchmark (`npm run eval`)** | **Fallback & Hybrid `0.0%` (`0/104`)** | Unconstrained `baseline`: `22.1%` (`23/104`) false conf, `87.7%` (`71/81`) recall, `36.4%` (`8/22`) traps (`5616.80 ms`). `fallback`: `0.0%` (`0/104`) false conf, `97.5%` (`79/81`) recall, `100.0%` (`22/22`) traps (`15.80 ms`). `hybrid`: `0.0%` (`0/104`) false conf, `100.0%` (`81/81`) recall, `100.0%` (`22/22`) traps (`7711.11 ms`, `1` Free-tier timeout failover). |
+| **Auditor Stress Benchmark (`npm run eval:auditor`)** | **Local `100.0%` / Hybrid `90.0%` catch** | Across `12` cases (`10` implicit traps, `15` explicit controls): `local_auditor` caught `10/10` (`100.0%`) traps with `15/15` (`100.0%`) retention (`0.25 ms`); `hybrid_auditor` caught `9/10` (`90.0%`, missed `S12`) with `15/15` (`100.0%`) retention (`5216.63 ms`, `1` timeout failover). |
+| **Thread Engine Benchmark (`npm run eval:threads`)** | **Freelancer Confirms `0` (`0/25`, `0/8`)** | Across `10` threads + `13` single-speaker controls: `fallback_threads` scored `100% (2/2)` `<=5k` compression, `100.0% (61/61)` raw offsets, `100.0% (14/14)` overrides, `100.0% (18/18)` guards, `0.0% (0/13)` false threads (`19.01 ms`). `hybrid_threads` scored `100% (2/2)` `<=5k`, `100.0% (30/30)` offsets, `100.0% (14/14)` overrides, `94.4% (17/18)` guards, `0.0% (0/13)` false threads (`8357.97 ms`, `1` timeout failover). |
+| **Reply Merge Benchmark (`npm run eval:merge`)** | **Locks `100.0%` / Retirement `100.0%`** | Across `8` incremental merge scenarios (`19/19` checks): both `fallback_merge` (`18.66 ms`) and `hybrid_merge` (`11300.71 ms`) scored `0.0% (0/6)` false confirms, `100.0% (3/3)` edit-lock retention, `100.0% (11/11)` question retirement, and `100.0%` M2/M3 offset integrity (`28/28` fallback, `22/22` hybrid). |
 
 ---
 
@@ -95,14 +95,19 @@ npm run preview:cf
 <details>
 <summary>Privacy &amp; Stateless Design (By Architecture)</summary>
 
-- **Zero Database & No-Log Policy:** BriefReady intentionally uses no database, account table, or server-side request logging so sensitive client conversations never persist outside your browser (`localStorage` for workspace drafts and `sessionStorage` for temporary custom API keys; `store: false` on Gemini calls after local `maskPII()`).
+- **Zero Database & No-Log Policy:** BriefReady uses no backend database, user table, or server-side request logging. Client drafts live strictly in browser `localStorage`, optional temporary BYOK keys stay in `sessionStorage`, PII is masked locally (`maskPII`) before `/api/analyze` or `/api/audit`, and both Gemini routes call `interactions.create()` with `store: false`.
 
 </details>
 
 <details>
-<summary>Known Limitations (Round 2 MVP)</summary>
+<summary>Known Limitations (Round 3)</summary>
 
-- English-only and single-speaker client messages only (`Multi-Message Thread Engine` is scheduled for Round 3).
+- English-only input parsing and lexicon rules.
+- Text upload limited to `.txt` / `.md` files (no PDF, DOCX, or OCR extraction).
+- Free-tier Gemini API latency/quota variance triggers deterministic local fallback on `20s` analyze or `15s` audit timeouts.
+- Rate limiter (`checkRateLimit`, `20` req / `60s`) runs in-memory per Worker isolate rather than using shared KV/Durable Objects.
+- Browser-only persistence (`localStorage` draft only, no multi-user sync or external PM/email/invoice integrations).
+- Relative dates resolved via `chrono-node` depend on browser/eval reference date semantics.
 - Does not estimate project pricing or technical feasibility.
 
 </details>
@@ -110,11 +115,11 @@ npm run preview:cf
 <details>
 <summary>Bug Log, User Testing &amp; Documentation</summary>
 
-- **Bug Log & User Testing:** Tracked issues (`BUG-01` to `BUG-10`), `5` Round 2 user testing walkthroughs, and `5` practitioner consultations are logged in [docs/USER_TESTING.md](docs/USER_TESTING.md).
+- **Bug Log & Verification:** Round 2 issues (`BUG-01` to `BUG-10`), closed Round 3 bugs (`BUG-11` to `BUG-15`), `5` Round 2 user testing walkthroughs, `5` practitioner consultations, and automated Round 3 verification are recorded in [docs/USER_TESTING.md](docs/USER_TESTING.md).
 - **Documentation:**
-  - [Architecture & Round 3 Improvement Specs](docs/ARCHITECTURE.md)
+  - [Architecture & Round 3 Specifications](docs/ARCHITECTURE.md)
   - [AI, Library & Tool Disclosures](docs/DISCLOSURES.md)
-  - [User Testing & Research Log](docs/USER_TESTING.md)
+  - [User Testing & Bug Closure Log](docs/USER_TESTING.md)
 
 </details>
 
@@ -130,7 +135,7 @@ npm install
 
 2. Configure environment variables for local development:
    - `npm run dev` reads `GEMINI_API_KEY` and `GEMINI_MODEL` from `.env.local`.
-   - `npm run eval` and `npm run preview:cf` read from `.dev.vars`.
+   - Evaluation scripts and `npm run preview:cf` read from `.dev.vars`.
 
 ```bash
 cp .dev.vars.example .dev.vars
@@ -138,12 +143,15 @@ cp .dev.vars .env.local
 # Set GEMINI_API_KEY in both .dev.vars and .env.local (both are gitignored)
 ```
 
-3. Run the development server, unit tests, and 12-request evaluation:
+3. Run the development server, unit tests, and evaluation suites:
 
 ```bash
 npm run dev
 npm test
 npm run eval
+npm run eval:auditor
+npm run eval:threads
+npm run eval:merge
 ```
 
 ---
