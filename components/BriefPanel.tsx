@@ -340,7 +340,9 @@ function FieldAuditRow({
                             : "border-border bg-secondary/75 text-muted-foreground"
                         }`}
                       >
-                        {item.sourceMessageId} - {item.sourceSpeaker ?? "Speaker"} ({roleText})
+                        {/^T\d+$/.test(item.sourceMessageId)
+                          ? `${item.sourceMessageId} - ${item.sourceSpeaker ?? "Speaker"} (${roleText})`
+                          : item.sourceMessageId}
                       </span>
                     ) : null}
                     {item.isSuperseded ? (
@@ -1078,6 +1080,11 @@ export function DeliverablesChecklistTab({
                               : "text-foreground"
                           }`}
                         />
+                        {item.sourceMessageId ? (
+                          <span className="rounded-full border border-border bg-secondary/75 px-2 py-0.5 font-mono text-[10px] text-muted-foreground">
+                            {item.sourceMessageId}
+                          </span>
+                        ) : null}
                         {item.userEdited ? (
                           <span className="rounded-full border border-brand/30 bg-brand/10 px-2 py-0.5 font-mono text-[10px] text-brand">
                             Edited

@@ -12,6 +12,7 @@ import {
   ChevronUp,
   Copy,
   FileJson,
+  MessageSquarePlus,
   Plus,
   Printer,
   RotateCcw,
@@ -45,6 +46,7 @@ interface QuestionsPanelProps {
   emailClosing: string;
   dispatch: React.Dispatch<WorkspaceAction>;
   showToolbar?: boolean;
+  onOpenMergeDrawer?: () => void;
 }
 
 const DEFAULT_VISIBLE_QUESTIONS = 7;
@@ -223,6 +225,7 @@ export function QuestionsPanel({
   emailClosing,
   dispatch,
   showToolbar = true,
+  onOpenMergeDrawer,
 }: QuestionsPanelProps) {
   const [viewMode, setViewMode] = React.useState<"list" | "focus">("list");
   const [focusState, setFocusState] = React.useState<{
@@ -651,6 +654,18 @@ export function QuestionsPanel({
           </div>
 
           <div className="no-print flex flex-wrap items-center gap-1.5">
+            {onOpenMergeDrawer ? (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={onOpenMergeDrawer}
+                className="tactile-press h-7 gap-1.5 rounded-full border-brand/40 bg-brand/8 px-3 text-[11px] font-medium text-foreground shadow-none hover:bg-brand/14"
+              >
+                <MessageSquarePlus className="size-3 text-brand" />
+                Got a reply? Merge client answers
+              </Button>
+            ) : null}
             <div
               role="group"
               aria-label="Email tone"

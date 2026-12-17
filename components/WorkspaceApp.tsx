@@ -2,7 +2,16 @@
 
 import * as React from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import { Check, CheckCheck, ChevronDown, RefreshCw, ShieldAlert, ShieldCheck } from "lucide-react";
+import {
+  Check,
+  CheckCheck,
+  ChevronDown,
+  MessageSquarePlus,
+  RefreshCw,
+  ShieldAlert,
+  ShieldCheck,
+  Undo2,
+} from "lucide-react";
 import { toast } from "sonner";
 import {
   BriefAnalysisSchema,
@@ -43,6 +52,8 @@ import {
 } from "@/components/BriefPanel";
 import { QuestionsPanel, QuestionsToolbar } from "@/components/QuestionsPanel";
 import { ClipboardModal } from "@/components/ClipboardModal";
+import { MergeReplyDrawer } from "@/components/MergeReplyDrawer";
+import type { ReplyMergePreview } from "@/lib/engine/replyMerge";
 import { useBriefReadyTheme } from "@/lib/theme";
 import { Button } from "@/components/ui/button";
 
@@ -212,6 +223,7 @@ export function WorkspaceApp() {
     React.useState<BriefStatusFilter>("all");
   const [hoveredItemId, setHoveredItemId] = React.useState<string | null>(null);
   const [showAuditorDiff, setShowAuditorDiff] = React.useState(false);
+  const [mergeDrawerOpen, setMergeDrawerOpen] = React.useState(false);
   const [hydrated, setHydrated] = React.useState(false);
 
   const headerRef = React.useRef<HTMLElement>(null);
@@ -254,16 +266,26 @@ export function WorkspaceApp() {
     async (
       pass1Analysis: BriefAnalysis,
       useOffline: boolean,
-      keyOverride?: string
+      keyOverride?: string,
+      targetOpts?: {
+        targetItemIds?: readonly string[];
+        maskedTextOverride?: string;
+        sourceTextOverride?: string;
+      }
     ) => {
-      const auditable = collectAuditableItems(pass1Analysis);
+      const allAuditable = collectAuditableItems(pass1Analysis);
+      const auditable = targetOpts?.targetItemIds
+        ? allAuditable.filter((i) => targetOpts.targetItemIds!.includes(i.id))
+        : allAuditable;
       const targetSource = useOffline ? "local" : "hybrid";
       if (auditable.length === 0) {
-        dispatch({
-          type: "SET_AUDITOR_STATUS",
-          status: "skipped",
-          source: targetSource,
-        });
+        if (!targetOpts?.targetItemIds) {
+          dispatch({
+            type: "SET_AUDITOR_STATUS",
+            status: "skipped",
+            source: targetSource,
+          });
+        }
         return;
       }
 
@@ -283,6 +305,9 @@ export function WorkspaceApp() {
           forceFallback: useOffline,
           customApiKey: keyOverride || undefined,
           signal: controller.signal,
+          targetItemIds: targetOpts?.targetItemIds,
+          maskedTextOverride: targetOpts?.maskedTextOverride,
+          sourceTextOverride: targetOpts?.sourceTextOverride,
         });
         if (gen !== auditGenRef.current || controller.signal.aborted) {
           return;
@@ -369,6 +394,42 @@ export function WorkspaceApp() {
       }
     },
     [customApiKey, forceFallback, priorContext, triggerAuditorPass]
+  );
+
+  const handleApplyReplyMerge = React.useCallback(
+    (replyAnalysis: BriefAnalysis, preview: ReplyMergePreview) => {
+      auditGenRef.current += 1;
+      auditAbortRef.current?.abort();
+      auditAbortRef.current = null;
+      setShowAuditorDiff(false);
+
+      dispatch({
+        type: "APPLY_REPLY_MERGE",
+        mergedAnalysis: preview.mergedAnalysis,
+        retiredQuestionIds: preview.retiredQuestions.map((q) => q.id),
+        focusItemId: preview.newlyConfirmedItemIds[0] ?? null,
+      });
+
+      toast.success(
+        `Merged ${preview.nextMessageId} (${preview.beforeReadiness}% -> ${preview.afterReadiness}% Readiness)`
+      );
+
+      if (preview.newlyConfirmedItemIds.length > 0) {
+        const pass2Offline =
+          forceFallback || replyAnalysis.mode === "fallback";
+        void triggerAuditorPass(
+          preview.mergedAnalysis,
+          pass2Offline,
+          customApiKey,
+          {
+            targetItemIds: preview.newlyConfirmedItemIds,
+            maskedTextOverride: replyAnalysis.maskedText,
+            sourceTextOverride: replyAnalysis.originalText,
+          }
+        );
+      }
+    },
+    [customApiKey, forceFallback, triggerAuditorPass]
   );
 
   React.useEffect(() => {
@@ -738,6 +799,10 @@ export function WorkspaceApp() {
   }, [state.analysis]);
 
   const auditorSummary = state.analysis?.auditor;
+  const latestMergeEntry =
+    state.analysis?.mergeHistory && state.analysis.mergeHistory.length > 0
+      ? state.analysis.mergeHistory[state.analysis.mergeHistory.length - 1]
+      : null;
 
   const handleJumpFromAuditDiff = (itemId: string) => {
     dispatch({ type: "SET_ACTIVE_ITEM", itemId });
@@ -854,6 +919,49 @@ export function WorkspaceApp() {
             className="flex flex-col gap-6"
           >
             {/* Fallback Status Notice directly above workspace grid */}
+            {state.lastMergeUndoSnapshot && latestMergeEntry ? (
+              <div
+                role="status"
+                aria-label="Recent client reply merge"
+                className="no-print flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[#2B7A58]/30 bg-[#2B7A58]/8 px-4 py-2 text-xs text-foreground shadow-2xs dark:border-[#59C39F]/35 dark:bg-[#59C39F]/12"
+              >
+                <span>
+                  Merged{" "}
+                  <strong className="font-mono">
+                    {latestMergeEntry.messageId}
+                  </strong>{" "}
+                  ({latestMergeEntry.beforeReadiness}% -&gt;{" "}
+                  {latestMergeEntry.afterReadiness}% Readiness,{" "}
+                  {latestMergeEntry.afterReadiness -
+                    latestMergeEntry.beforeReadiness >=
+                  0
+                    ? "+"
+                    : ""}
+                  {latestMergeEntry.afterReadiness -
+                    latestMergeEntry.beforeReadiness}
+                  % | {latestMergeEntry.retiredQuestionIds.length} question
+                  {latestMergeEntry.retiredQuestionIds.length === 1 ? "" : "s"}{" "}
+                  retired)
+                </span>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    auditGenRef.current += 1;
+                    auditAbortRef.current?.abort();
+                    auditAbortRef.current = null;
+                    dispatch({ type: "UNDO_LAST_MERGE" });
+                    toast.success("Undid last client reply merge");
+                  }}
+                  className="tactile-press h-7 gap-1.5 rounded-full border-border bg-card px-3 text-[11px] font-medium shadow-none hover:bg-secondary"
+                >
+                  <Undo2 className="size-3" />
+                  Undo
+                </Button>
+              </div>
+            ) : null}
+
             {state.analysis.mode === "fallback" ? (
               !forceFallback ? (
                 <div
@@ -1237,6 +1345,17 @@ export function WorkspaceApp() {
                     </div>
 
                     <div className="flex flex-wrap items-center gap-1.5">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={isLoading}
+                        onClick={() => setMergeDrawerOpen(true)}
+                        className="tactile-press h-7 gap-1.5 rounded-full border-brand/45 bg-brand/10 px-3 text-[11px] font-semibold text-foreground shadow-none hover:bg-brand/18"
+                      >
+                        <MessageSquarePlus className="size-3 text-brand" />
+                        Add Client Reply
+                      </Button>
                       {state.activeTab === "brief" ? (
                         <BriefAuditToolbar
                           analysis={state.analysis}
@@ -1314,6 +1433,7 @@ export function WorkspaceApp() {
                           emailClosing={state.emailClosing}
                           dispatch={dispatch}
                           showToolbar={false}
+                          onOpenMergeDrawer={() => setMergeDrawerOpen(true)}
                         />
                       )}
                     </motion.div>
@@ -1360,6 +1480,18 @@ export function WorkspaceApp() {
           </div>
         </div>
       </footer>
+
+      {state.analysis ? (
+        <MergeReplyDrawer
+          key={`${state.analysis.originalText.length}-${state.analysis.messages?.length ?? 1}`}
+          open={mergeDrawerOpen}
+          onOpenChange={setMergeDrawerOpen}
+          currentAnalysis={state.analysis}
+          forceFallback={forceFallback}
+          customApiKey={customApiKey}
+          onApplyMerge={handleApplyReplyMerge}
+        />
+      ) : null}
 
       <ClipboardModal />
     </div>

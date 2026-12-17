@@ -15,13 +15,19 @@ import { toast } from "sonner";
 import {
   FIELD_IDS,
   type BriefAnalysis,
+  type FieldAudit,
   type FieldId,
+  type MergedMessageRecord,
   type SourceRole,
   type UncoveredSentence,
   type VerifiedItem,
 } from "@/lib/types/brief";
 import { BRIEF_SCHEMA, FIELD_META_BY_ID } from "@/lib/rules/schema";
 import { buildHighlightSegments } from "@/lib/engine/highlightSegments";
+import {
+  collectVerifiedOriginalRanges,
+  findUncoveredSentences,
+} from "@/lib/engine/uncovered";
 import { getPrimaryCallout } from "@/lib/engine/flagCallouts";
 import type { WorkspaceAction } from "@/lib/engine/reducer";
 import {
@@ -44,6 +50,21 @@ function formatSpeakerRole(role: SourceRole): string {
   if (role === "client") return "Client";
   if (role === "freelancer") return "Freelancer";
   return "Unknown";
+}
+
+function resolveItemMessageId(item: VerifiedItem): string {
+  if (!item.sourceMessageId || /^T\d+$/.test(item.sourceMessageId)) {
+    return "M1";
+  }
+  return item.sourceMessageId;
+}
+
+function formatMessageProvenanceLabel(item: VerifiedItem): string | null {
+  if (!item.sourceMessageId) return null;
+  if (/^T\d+$/.test(item.sourceMessageId)) {
+    return `${item.sourceMessageId} - ${item.sourceSpeaker ?? "Speaker"} (${formatSpeakerRole(item.sourceRole ?? "unknown")})`;
+  }
+  return item.sourceMessageId;
 }
 
 interface RedlinerDocumentProps {
@@ -132,6 +153,27 @@ export function RedlinerDocument({
   const [editingForItemId, setEditingForItemId] = React.useState<string | null>(
     null
   );
+  const [messageSelection, setMessageSelection] = React.useState<{
+    msgId: string;
+    seenActiveItemId: string | null;
+  }>({ msgId: "M1", seenActiveItemId: activeItemId });
+
+  const messagesList = React.useMemo<MergedMessageRecord[]>(() => {
+    if (analysis.messages && analysis.messages.length > 0) {
+      return analysis.messages;
+    }
+    return [
+      {
+        id: "M1",
+        label: analysis.thread?.isThread ? "Original Thread" : "Original Request",
+        originalText: analysis.originalText,
+        maskedText: analysis.maskedText,
+        replacements: analysis.replacements,
+        mode: analysis.mode,
+        createdAt: 0,
+      },
+    ];
+  }, [analysis]);
 
   const activeUncovered =
     uncoveredSelection && uncoveredSelection.seenActiveItemId === activeItemId
@@ -141,23 +183,131 @@ export function RedlinerDocument({
   const itemRefs = React.useRef<Record<string, HTMLButtonElement | null>>({});
   const maskedSectionRef = React.useRef<HTMLDivElement | null>(null);
 
-  const segments = React.useMemo(
-    () => buildHighlightSegments(analysis.originalText, analysis.fields),
-    [analysis.originalText, analysis.fields]
+  const allActiveItems = React.useMemo(() => {
+    const list: VerifiedItem[] = [];
+    for (const fId of FIELD_IDS) {
+      const audit = analysis.fields[fId];
+      if (audit && audit.status !== "na") {
+        list.push(
+          ...audit.items.filter(
+            (i) => i.status !== "na" || i.id === activeItemId
+          )
+        );
+      }
+    }
+    return list;
+  }, [analysis.fields, activeItemId]);
+
+  const activeItem = React.useMemo(() => {
+    if (activeItemId) {
+      const exact = allActiveItems.find((i) => i.id === activeItemId);
+      if (exact) return exact;
+    }
+    return (
+      allActiveItems.find(
+        (i) => i.status !== "confirmed" && i.status !== "na"
+      ) ??
+      allActiveItems[0] ??
+      null
+    );
+  }, [allActiveItems, activeItemId]);
+
+  const validMessageIds = React.useMemo(
+    () => new Set(messagesList.map((m) => m.id)),
+    [messagesList]
   );
 
-  const uncoveredSentences = React.useMemo(
-    () => analysis.uncoveredSentences ?? [],
-    [analysis.uncoveredSentences]
+  const selectedMessageId = React.useMemo(() => {
+    if (
+      activeItemId !== null &&
+      activeItemId !== messageSelection.seenActiveItemId &&
+      activeItem
+    ) {
+      const itemMsgId = resolveItemMessageId(activeItem);
+      if (validMessageIds.has(itemMsgId)) {
+        return itemMsgId;
+      }
+    }
+    if (validMessageIds.has(messageSelection.msgId)) {
+      return messageSelection.msgId;
+    }
+    return messagesList[0]?.id ?? "M1";
+  }, [activeItemId, messageSelection, activeItem, validMessageIds, messagesList]);
+
+  const activeMessage = React.useMemo(
+    () =>
+      messagesList.find((m) => m.id === selectedMessageId) ??
+      messagesList[0],
+    [messagesList, selectedMessageId]
   );
+
+  const perMessageHighlightCounts = React.useMemo(() => {
+    const counts: Record<string, number> = {};
+    for (const msg of messagesList) {
+      counts[msg.id] = 0;
+    }
+    for (const fId of FIELD_IDS) {
+      const audit = analysis.fields[fId];
+      if (!audit || audit.status === "na") continue;
+      for (const item of audit.items) {
+        if (item.status === "na" || item.status === "missing") continue;
+        if (item.flags.includes("manual_user_entry")) continue;
+        if (item.origEnd <= item.origStart) continue;
+        const msgId = resolveItemMessageId(item);
+        counts[msgId] = (counts[msgId] ?? 0) + 1;
+      }
+    }
+    return counts;
+  }, [analysis.fields, messagesList]);
+
+  const activeMessageFields = React.useMemo(() => {
+    if (messagesList.length <= 1) {
+      return analysis.fields;
+    }
+    const scoped = {} as Record<FieldId, FieldAudit>;
+    for (const fId of FIELD_IDS) {
+      const audit = analysis.fields[fId];
+      scoped[fId] = {
+        fieldId: fId,
+        status: audit.status,
+        items: audit.items.filter(
+          (i) => resolveItemMessageId(i) === activeMessage.id
+        ),
+      };
+    }
+    return scoped;
+  }, [analysis.fields, messagesList.length, activeMessage.id]);
+
+  const segments = React.useMemo(
+    () => buildHighlightSegments(activeMessage.originalText, activeMessageFields),
+    [activeMessage.originalText, activeMessageFields]
+  );
+
+  const uncoveredSentences = React.useMemo(() => {
+    if (messagesList.length <= 1 && analysis.uncoveredSentences) {
+      return analysis.uncoveredSentences;
+    }
+    return findUncoveredSentences(
+      activeMessage.originalText,
+      collectVerifiedOriginalRanges(activeMessageFields)
+    );
+  }, [
+    messagesList.length,
+    analysis.uncoveredSentences,
+    activeMessage.originalText,
+    activeMessageFields,
+  ]);
 
   React.useEffect(() => {
     if (!activeItemId) return;
-    const el = itemRefs.current[activeItemId];
-    if (el) {
-      el.scrollIntoView({ behavior: "smooth", block: "nearest" });
-    }
-  }, [activeItemId]);
+    const raf = window.requestAnimationFrame(() => {
+      const el = itemRefs.current[activeItemId];
+      if (el) {
+        el.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      }
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [activeItemId, activeMessage.id]);
 
   React.useEffect(() => {
     if (inspectMaskedSignal <= 0) return;
@@ -201,35 +351,6 @@ export function RedlinerDocument({
     return map;
   }, [segments]);
 
-  const allActiveItems = React.useMemo(() => {
-    const list: VerifiedItem[] = [];
-    for (const fId of FIELD_IDS) {
-      const audit = analysis.fields[fId];
-      if (audit && audit.status !== "na") {
-        list.push(
-          ...audit.items.filter(
-            (i) => i.status !== "na" || i.id === activeItemId
-          )
-        );
-      }
-    }
-    return list;
-  }, [analysis.fields, activeItemId]);
-
-  const activeItem = React.useMemo(() => {
-    if (activeItemId) {
-      const exact = allActiveItems.find((i) => i.id === activeItemId);
-      if (exact) return exact;
-    }
-    return (
-      allActiveItems.find(
-        (i) => i.status !== "confirmed" && i.status !== "na"
-      ) ??
-      allActiveItems[0] ??
-      null
-    );
-  }, [allActiveItems, activeItemId]);
-
   const activeMeta = activeItem ? FIELD_META_BY_ID[activeItem.fieldId] : null;
   const activeDisplay = activeItem
     ? activeItem.status === "confirmed" &&
@@ -242,12 +363,14 @@ export function RedlinerDocument({
     ? activeItem.polarity === "exclude" ||
       activeItem.flags.some((f) => f.startsWith("check_negation:"))
     : false;
-  const activeRawSlice =
-    activeItem &&
-    activeItem.origEnd > activeItem.origStart &&
-    activeItem.origEnd <= analysis.originalText.length
-      ? analysis.originalText.slice(activeItem.origStart, activeItem.origEnd)
-      : null;
+  const activeRawSlice = React.useMemo(() => {
+    if (!activeItem || activeItem.origEnd <= activeItem.origStart) return null;
+    const itemMsg =
+      messagesList.find((m) => m.id === resolveItemMessageId(activeItem)) ??
+      activeMessage;
+    if (activeItem.origEnd > itemMsg.originalText.length) return null;
+    return itemMsg.originalText.slice(activeItem.origStart, activeItem.origEnd);
+  }, [activeItem, messagesList, activeMessage]);
 
   const overlappingPeers = React.useMemo(() => {
     if (!activeItem || overlappingIds.length < 2) return [];
@@ -345,8 +468,44 @@ export function RedlinerDocument({
         </div>
       </div>
 
+      {/* Multi-Message Selector Strip (when replies have been merged) */}
+      {messagesList.length > 1 ? (
+        <div
+          role="tablist"
+          aria-label="Merged client messages"
+          className="no-print flex flex-wrap items-center gap-1.5 rounded-xl border border-border/80 bg-secondary/45 px-2.5 py-2"
+        >
+          {messagesList.map((msg) => {
+            const isSelected = msg.id === activeMessage.id;
+            const hlCount = perMessageHighlightCounts[msg.id] ?? 0;
+            return (
+              <button
+                key={msg.id}
+                type="button"
+                role="tab"
+                aria-selected={isSelected}
+                onClick={() => {
+                  setUncoveredSelection(null);
+                  setMessageSelection({
+                    msgId: msg.id,
+                    seenActiveItemId: activeItemId,
+                  });
+                }}
+                className={`tactile-press cursor-pointer rounded-full border px-2.5 py-1 font-mono text-[10px] font-medium transition-colors ${
+                  isSelected
+                    ? "border-brand bg-brand/12 text-foreground font-semibold shadow-2xs"
+                    : "border-border bg-card text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                {msg.id}: {msg.label} ({hlCount})
+              </button>
+            );
+          })}
+        </div>
+      ) : null}
+
       {/* Thread Engine Bar (multi-turn chats only) */}
-      {analysis.thread?.isThread ? (
+      {analysis.thread?.isThread && activeMessage.id === "M1" ? (
         <div
           aria-label="Thread Engine Controls"
           className="no-print flex flex-col gap-2 rounded-xl border border-border/85 bg-secondary/45 px-3 py-2.5"
@@ -445,16 +604,16 @@ export function RedlinerDocument({
             >
               <div className="mb-1.5 flex items-center justify-between gap-2 text-xs">
                 <span className="font-semibold text-foreground">
-                  Exact Masked Payload Sent to Server (
-                  {analysis.replacements.length} PII replacement
-                  {analysis.replacements.length === 1 ? "" : "s"})
+                  Exact Masked Payload ({activeMessage.id}) Sent to Server (
+                  {activeMessage.replacements.length} PII replacement
+                  {activeMessage.replacements.length === 1 ? "" : "s"})
                 </span>
                 <span className="shrink-0 whitespace-nowrap font-mono text-[11px] text-muted-foreground">
-                  {analysis.maskedText.length} chars
+                  {activeMessage.maskedText.length} chars
                 </span>
               </div>
               <pre className="max-h-40 overflow-y-auto whitespace-pre-wrap break-words font-mono text-xs leading-relaxed text-foreground">
-                {analysis.maskedText}
+                {activeMessage.maskedText}
               </pre>
             </div>
           </motion.div>
@@ -614,6 +773,7 @@ export function RedlinerDocument({
                         text: activeUncovered.text,
                         start: activeUncovered.start,
                         end: activeUncovered.end,
+                        messageId: activeMessage.id,
                       });
                       toast.success(
                         `Added to ${FIELD_META_BY_ID[uncoveredTargetField].label}`
@@ -662,7 +822,7 @@ export function RedlinerDocument({
                     {activeMeta.label}
                   </span>
                   <StatusTag display={activeDisplay} />
-                  {activeItem.sourceMessageId ? (
+                  {formatMessageProvenanceLabel(activeItem) ? (
                     <span
                       className={`inline-flex items-center rounded-full border px-2 py-0.5 font-mono text-[10px] font-medium ${
                         activeItem.sourceRole === "freelancer"
@@ -670,9 +830,7 @@ export function RedlinerDocument({
                           : "border-border bg-card text-muted-foreground"
                       }`}
                     >
-                      {activeItem.sourceMessageId} -{" "}
-                      {activeItem.sourceSpeaker ?? "Speaker"} (
-                      {formatSpeakerRole(activeItem.sourceRole ?? "unknown")})
+                      {formatMessageProvenanceLabel(activeItem)}
                     </span>
                   ) : null}
                   {activeItem.isSuperseded ? (
