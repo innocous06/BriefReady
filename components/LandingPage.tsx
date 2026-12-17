@@ -7,7 +7,8 @@ import { AlertTriangle, ArrowRight, Lock, Moon, Sun } from "lucide-react";
 import { SAMPLE_REQUESTS, type SampleRequest } from "@/lib/rules/samples";
 import { maskPII } from "@/lib/engine/masker";
 import { detectNonProjectInput } from "@/lib/engine/inputQuality";
-import { MAX_REQUEST_CHARS } from "@/lib/engine/analyzeClient";
+import { MAX_REQUEST_CHARS, MAX_THREAD_CHARS } from "@/lib/engine/analyzeClient";
+import { parseMessageThread } from "@/lib/engine/threadParser";
 import { useBriefReadyTheme } from "@/lib/theme";
 import { IntroLoader } from "@/components/IntroLoader";
 import { ParallaxRidges } from "@/components/ParallaxRidges";
@@ -125,6 +126,14 @@ export function LandingPage() {
     [requestText]
   );
 
+  const parsedThread = React.useMemo(
+    () => parseMessageThread(requestText),
+    [requestText]
+  );
+  const effectiveMaxChars = parsedThread.isThread
+    ? MAX_THREAD_CHARS
+    : MAX_REQUEST_CHARS;
+
   const handleLoadSample = (sample: SampleRequest) => {
     setRequestText(sample.text);
     setFormWarning(null);
@@ -139,9 +148,11 @@ export function LandingPage() {
       );
       return;
     }
-    if (requestText.length > MAX_REQUEST_CHARS) {
+    if (requestText.length > effectiveMaxChars) {
       setFormWarning(
-        `Request exceeds the ${MAX_REQUEST_CHARS.toLocaleString()}-character limit.`
+        parsedThread.isThread
+          ? `Message thread exceeds the ${MAX_THREAD_CHARS.toLocaleString()}-character limit.`
+          : `Request exceeds the ${MAX_REQUEST_CHARS.toLocaleString()}-character limit.`
       );
       return;
     }
@@ -260,8 +271,11 @@ export function LandingPage() {
               </div>
 
               <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
+                {parsedThread.isThread
+                  ? `Thread: ${parsedThread.turns.length} turns, ${parsedThread.speakers.length} speakers - `
+                  : ""}
                 {requestText.length.toLocaleString()} /{" "}
-                {MAX_REQUEST_CHARS.toLocaleString()}
+                {effectiveMaxChars.toLocaleString()}
               </span>
             </div>
 
@@ -274,13 +288,17 @@ export function LandingPage() {
                   const q = next.trim()
                     ? detectNonProjectInput(next)
                     : { rejected: false };
-                  if (!q.rejected && next.length <= MAX_REQUEST_CHARS) {
+                  const nextThread = parseMessageThread(next);
+                  const nextMax = nextThread.isThread
+                    ? MAX_THREAD_CHARS
+                    : MAX_REQUEST_CHARS;
+                  if (!q.rejected && next.length <= nextMax) {
                     setFormWarning(null);
                   }
                 }
               }}
               rows={5}
-              placeholder="Paste a messy WhatsApp, email, or DM request..."
+              placeholder="Paste a messy WhatsApp, email, DM, or multi-turn thread (threads up to 25,000 chars distilled locally)..."
               aria-label="Paste client request to audit"
               className="min-h-[140px] resize-y rounded-xl border-border bg-background/60 px-4 py-3 font-sans text-[15px] leading-relaxed text-foreground placeholder:font-sans placeholder:text-sm placeholder:text-muted-foreground/80 focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/20"
             />
@@ -302,8 +320,10 @@ export function LandingPage() {
                   {sample.id === "R11"
                     ? "Vague (R11)"
                     : sample.id === "R09"
-                    ? "Realistic + Traps (R09)"
-                    : "Detailed (R04)"}
+                      ? "Realistic + Traps (R09)"
+                      : sample.id === "R04"
+                        ? "Detailed (R04)"
+                        : "Multi-Turn Thread (R3)"}
                 </Button>
               ))}
             </div>
@@ -536,7 +556,7 @@ export function LandingPage() {
             <span aria-hidden="true" className="text-border">
               |
             </span>
-            <span>English, single-speaker scope audit</span>
+            <span>English client requests & multi-turn threads</span>
             <span aria-hidden="true" className="text-border">
               |
             </span>

@@ -22,7 +22,13 @@ import { detectNonProjectInput } from "@/lib/engine/inputQuality";
 import {
   MAX_PRIOR_CONTEXT_CHARS,
   MAX_REQUEST_CHARS,
+  MAX_THREAD_CHARS,
 } from "@/lib/engine/analyzeClient";
+import { parseMessageThread } from "@/lib/engine/threadParser";
+import {
+  distillThreadForAnalysis,
+  MAX_DISTILLED_CHARS,
+} from "@/lib/engine/threadDistiller";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 
@@ -242,13 +248,32 @@ export function RequestInput({
     return () => window.clearTimeout(t);
   }, [confirmClear]);
 
+  const parsedThread = React.useMemo(
+    () => parseMessageThread(value),
+    [value]
+  );
+  const effectiveMaxChars = parsedThread.isThread
+    ? MAX_THREAD_CHARS
+    : MAX_REQUEST_CHARS;
+  const threadDistillPreview = React.useMemo(
+    () =>
+      parsedThread.isThread && value.length > MAX_DISTILLED_CHARS
+        ? distillThreadForAnalysis(parsedThread, MAX_DISTILLED_CHARS)
+        : null,
+    [parsedThread, value]
+  );
+
   const applyNewText = (next: string, fileLabel?: string) => {
     onChange(next);
     const warnings: string[] = [];
-    if (next.length > MAX_REQUEST_CHARS) {
-      const overBy = next.length - MAX_REQUEST_CHARS;
+    const nextThread = parseMessageThread(next);
+    const nextLimit = nextThread.isThread
+      ? MAX_THREAD_CHARS
+      : MAX_REQUEST_CHARS;
+    if (next.length > nextLimit) {
+      const overBy = next.length - nextLimit;
       warnings.push(
-        `${fileLabel ? `${fileLabel} has ` : "Input has "}${next.length.toLocaleString()} characters (limit: ${MAX_REQUEST_CHARS.toLocaleString()}). Trim ${overBy.toLocaleString()} characters before analyzing -- nothing was truncated.`
+        `${fileLabel ? `${fileLabel} has ` : "Input has "}${next.length.toLocaleString()} characters (limit: ${nextLimit.toLocaleString()}). Trim ${overBy.toLocaleString()} characters before analyzing -- nothing was truncated.`
       );
     }
     if (next.trim()) {
@@ -322,7 +347,7 @@ export function RequestInput({
   const charCount = value.length;
   const priorCharCount = priorContext.length;
   const isOverLimit =
-    charCount > MAX_REQUEST_CHARS || priorCharCount > MAX_PRIOR_CONTEXT_CHARS;
+    charCount > effectiveMaxChars || priorCharCount > MAX_PRIOR_CONTEXT_CHARS;
   const hasPriorContent = priorContext.trim().length > 0;
 
   const handleSampleClick = (sample: SampleRequest) => {
@@ -342,7 +367,9 @@ export function RequestInput({
     }
     if (isOverLimit) {
       setInlineNotice(
-        `Input exceeds ${MAX_REQUEST_CHARS.toLocaleString()} characters. Shorten the request above before analyzing.`
+        charCount > effectiveMaxChars
+          ? `Input exceeds ${effectiveMaxChars.toLocaleString()} characters. Shorten the request above before analyzing.`
+          : `Prior context exceeds ${MAX_PRIOR_CONTEXT_CHARS.toLocaleString()} characters.`
       );
       return;
     }
@@ -417,8 +444,10 @@ export function RequestInput({
               {sample.id === "R11"
                 ? "Vague (R11)"
                 : sample.id === "R09"
-                ? "Realistic + Traps (R09)"
-                : "Detailed (R04)"}
+                  ? "Realistic + Traps (R09)"
+                  : sample.id === "R04"
+                    ? "Detailed (R04)"
+                    : "Multi-Turn Thread (R3)"}
             </Button>
           ))}
           {projectType ? (
@@ -426,17 +455,26 @@ export function RequestInput({
               Track: {projectType}
             </span>
           ) : null}
+          {parsedThread.isThread ? (
+            <span className="ml-1 inline-flex items-center rounded-full border border-[#2B7A58]/30 bg-[#2B7A58]/8 px-2.5 py-0.5 font-mono text-[10px] font-medium text-[#226247] dark:border-[#59C39F]/30 dark:bg-[#59C39F]/12 dark:text-[#78D7B6]">
+              Thread detected: {parsedThread.turns.length} turns,{" "}
+              {parsedThread.speakers.length} speakers
+              {threadDistillPreview?.distilled
+                ? ` - distills locally to ${threadDistillPreview.distilledCharCount.toLocaleString()} chars`
+                : ""}
+            </span>
+          ) : null}
         </div>
 
         <div className="flex items-center gap-2">
           <span
             className={`font-mono text-[11px] tabular-nums ${
-              charCount > MAX_REQUEST_CHARS
+              charCount > effectiveMaxChars
                 ? "font-semibold text-destructive"
                 : "text-muted-foreground"
             }`}
           >
-            {charCount.toLocaleString()} / {MAX_REQUEST_CHARS.toLocaleString()}
+            {charCount.toLocaleString()} / {effectiveMaxChars.toLocaleString()}
           </span>
           {hasAnalysis && onCollapse ? (
             <Button
@@ -460,7 +498,10 @@ export function RequestInput({
             const next = e.target.value;
             onChange(next);
             if (inlineNotice) {
-              const withinLimit = next.length <= MAX_REQUEST_CHARS;
+              const nextLimit = parseMessageThread(next).isThread
+                ? MAX_THREAD_CHARS
+                : MAX_REQUEST_CHARS;
+              const withinLimit = next.length <= nextLimit;
               const quality = next.trim()
                 ? detectNonProjectInput(next)
                 : { rejected: false };
@@ -470,7 +511,7 @@ export function RequestInput({
             }
           }}
           rows={5}
-          placeholder="Paste or drop a .txt/.md single-speaker client email, WhatsApp message, or DM here (up to 5,000 characters)..."
+          placeholder="Paste or drop a .txt/.md client email, DM, or multi-turn WhatsApp/Slack thread (threads up to 25,000 characters distilled locally)..."
           aria-label="Client project request"
           className="min-h-[136px] resize-y rounded-xl border-border bg-background/55 px-4 py-3 pb-12 font-sans text-[15px] leading-relaxed text-foreground placeholder:font-sans placeholder:text-sm placeholder:text-muted-foreground/80 focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/20"
         />
@@ -671,7 +712,9 @@ export function RequestInput({
 
       {/* Separated disclosure note row */}
       <p className="border-t border-border/60 pt-2.5 text-[11px] leading-relaxed text-muted-foreground">
-        Single-speaker English client messages only. Uses{" "}
+        Supports single English messages (up to 5,000 chars) and multi-turn
+        threads (up to 25,000 chars, auto-distilled locally to &lt;=5,000 chars).
+        Uses{" "}
         <span className="font-mono text-foreground/80">
           gemini-3.5-flash-lite
         </span>{" "}

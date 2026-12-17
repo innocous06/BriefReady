@@ -8,6 +8,7 @@ import {
   BriefAnalysisSchema,
   FIELD_IDS,
   type BriefAnalysis,
+  type SourceRole,
   type VerifiedItem,
 } from "@/lib/types/brief";
 import { collectAuditableItems } from "@/lib/engine/auditor";
@@ -315,7 +316,8 @@ export function WorkspaceApp() {
       textToAnalyze: string,
       fallbackOverride?: boolean,
       priorOverride?: string,
-      sessionKeyOverride?: string
+      sessionKeyOverride?: string,
+      speakerRoleOverrides?: Readonly<Record<string, SourceRole>>
     ) => {
       const quality = detectNonProjectInput(textToAnalyze);
       if (quality.rejected) {
@@ -339,6 +341,7 @@ export function WorkspaceApp() {
           forceFallback: effectiveFallback,
           priorContext: priorOverride ?? priorContext,
           customApiKey: effectiveKey || undefined,
+          speakerRoleOverrides,
         });
         dispatch({
           type: "SET_ANALYSIS",
@@ -488,11 +491,29 @@ export function WorkspaceApp() {
     state.fallbackReason,
   ]);
 
+  const getSpeakerRoleOverrides = ():
+    | Readonly<Record<string, SourceRole>>
+    | undefined => {
+    const thread = state.analysis?.thread;
+    if (!thread?.isThread) return undefined;
+    const overrides: Record<string, SourceRole> = {};
+    for (const sp of thread.speakers) {
+      overrides[sp.name] = sp.role;
+    }
+    return overrides;
+  };
+
   const handleToggleFallback = (checked: boolean) => {
     setForceFallback(checked);
     const activeText = state.analysis?.originalText || inputText;
     if (state.analysis && activeText.trim()) {
-      void runAnalysis(activeText, checked);
+      void runAnalysis(
+        activeText,
+        checked,
+        undefined,
+        undefined,
+        getSpeakerRoleOverrides()
+      );
     }
   };
 
@@ -880,7 +901,13 @@ export function WorkspaceApp() {
                       variant="outline"
                       disabled={isLoading}
                       onClick={() =>
-                        void runAnalysis(state.analysis!.originalText, false)
+                        void runAnalysis(
+                          state.analysis!.originalText,
+                          false,
+                          undefined,
+                          undefined,
+                          getSpeakerRoleOverrides()
+                        )
                       }
                       className="tactile-press h-7 shrink-0 gap-1.5 rounded-full border-border bg-card px-3 text-xs shadow-none hover:bg-secondary"
                     >
@@ -1318,7 +1345,7 @@ export function WorkspaceApp() {
             <span aria-hidden="true" className="text-border">
               |
             </span>
-            <span>English, single-speaker scope audit</span>
+            <span>English requests &amp; multi-turn threads</span>
             <span aria-hidden="true" className="text-border">
               |
             </span>

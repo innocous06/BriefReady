@@ -279,8 +279,11 @@ function FieldAuditRow({
 
       {audit.items.length > 0 && audit.status !== "na" ? (
         <div className="flex flex-col gap-2">
-          {audit.items
-            .filter((item) => item.status !== "na")
+          {[...audit.items]
+            .filter((item) => item.status !== "na" || Boolean(item.isSuperseded))
+            .sort(
+              (a, b) => Number(Boolean(a.isSuperseded)) - Number(Boolean(b.isSuperseded))
+            )
             .map((item) => {
               const isConfirmedOut =
                 item.status === "confirmed" &&
@@ -288,20 +291,32 @@ function FieldAuditRow({
               const itemDisplay = isConfirmedOut
                 ? OUT_OF_SCOPE_DISPLAY
                 : STATUS_DISPLAY[item.status];
-              const isManual = item.flags.includes("manual_user_entry");
+              const isManual = item.flags.includes("manual_user_promotion") ||
+                item.flags.includes("manual_user_entry");
               const callout = getPrimaryCallout(item);
+              const roleText =
+                item.sourceRole === "client"
+                  ? "Client"
+                  : item.sourceRole === "freelancer"
+                    ? "Freelancer"
+                    : "Unknown";
 
               return (
                 <div
                   key={item.id}
                   onMouseEnter={() => onHoverItem?.(item.id)}
                   onMouseLeave={() => onHoverItem?.(null)}
-                  className="flex flex-col gap-2 rounded-xl border border-border bg-card/85 p-2.5 transition-colors hover:bg-card"
+                  className={`flex flex-col gap-2 rounded-xl border p-2.5 transition-colors ${
+                    item.isSuperseded
+                      ? "border-border/65 bg-secondary/35 opacity-75"
+                      : "border-border bg-card/85 hover:bg-card"
+                  }`}
                 >
                   <div className="flex flex-wrap items-center gap-2">
                     <input
                       type="text"
                       value={item.value}
+                      readOnly={Boolean(item.isSuperseded)}
                       aria-label={`${meta.label} value`}
                       onChange={(e) =>
                         dispatch({
@@ -311,9 +326,31 @@ function FieldAuditRow({
                           value: e.target.value,
                         })
                       }
-                      className="min-w-0 w-full flex-1 rounded-lg border border-input bg-background/65 px-2.5 py-1 font-mono text-xs text-foreground focus:outline-none focus:ring-2 focus:ring-ring/25"
+                      className={`min-w-0 w-full flex-1 rounded-lg border border-input bg-background/65 px-2.5 py-1 font-mono text-xs focus:outline-none focus:ring-2 focus:ring-ring/25 ${
+                        item.isSuperseded
+                          ? "line-through text-muted-foreground"
+                          : "text-foreground"
+                      }`}
                     />
-                    {item.userEdited ? (
+                    {item.sourceMessageId ? (
+                      <span
+                        className={`inline-flex items-center rounded-full border px-2 py-0.5 font-mono text-[10px] font-medium ${
+                          item.sourceRole === "freelancer"
+                            ? "border-[#9E6118]/35 bg-[#F4E9D8] text-[#8F5512] dark:border-[#E0A055]/35 dark:bg-[#E0A055]/18 dark:text-[#E0A055]"
+                            : "border-border bg-secondary/75 text-muted-foreground"
+                        }`}
+                      >
+                        {item.sourceMessageId} - {item.sourceSpeaker ?? "Speaker"} ({roleText})
+                      </span>
+                    ) : null}
+                    {item.isSuperseded ? (
+                      <span className="inline-flex items-center rounded-full border border-border bg-secondary px-2 py-0.5 font-mono text-[10px] font-medium text-muted-foreground">
+                        Superseded
+                        {item.supersededByMessageId
+                          ? ` by ${item.supersededByMessageId}`
+                          : ""}
+                      </span>
+                    ) : item.userEdited ? (
                       <span className="inline-flex items-center gap-1 rounded-full border border-brand/30 bg-brand/10 px-2 py-0.5 font-mono text-[10px] font-medium text-brand">
                         Edited by you
                       </span>
@@ -327,7 +364,9 @@ function FieldAuditRow({
                         Audit verified
                       </span>
                     ) : null}
-                    {item.userEdited && item.originalValue ? (
+                    {!item.isSuperseded &&
+                    item.userEdited &&
+                    item.originalValue ? (
                       <button
                         type="button"
                         onClick={() =>
@@ -343,7 +382,9 @@ function FieldAuditRow({
                         Restore
                       </button>
                     ) : null}
-                    <StatusTag display={itemDisplay} />
+                    {!item.isSuperseded ? (
+                      <StatusTag display={itemDisplay} />
+                    ) : null}
                   </div>
 
                   {callout ? (
@@ -377,7 +418,7 @@ function FieldAuditRow({
                       </span>
                     )}
 
-                    {item.status !== "confirmed" ? (
+                    {!item.isSuperseded && item.status !== "confirmed" ? (
                       <div className="no-print flex flex-wrap gap-1.5">
                         {item.auditorVerdict === "downgrade" ? (
                           <Button

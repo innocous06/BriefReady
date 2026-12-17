@@ -16,6 +16,7 @@ import {
   FIELD_IDS,
   type BriefAnalysis,
   type FieldId,
+  type SourceRole,
   type UncoveredSentence,
   type VerifiedItem,
 } from "@/lib/types/brief";
@@ -32,6 +33,18 @@ import { StatusTag } from "@/components/StatusTag";
 import { Button } from "@/components/ui/button";
 
 const EASE_OUT = [0.22, 1, 0.36, 1] as const;
+
+function nextSpeakerRole(role: SourceRole): SourceRole {
+  if (role === "client") return "freelancer";
+  if (role === "freelancer") return "unknown";
+  return "client";
+}
+
+function formatSpeakerRole(role: SourceRole): string {
+  if (role === "client") return "Client";
+  if (role === "freelancer") return "Freelancer";
+  return "Unknown";
+}
 
 interface RedlinerDocumentProps {
   analysis: BriefAnalysis;
@@ -108,6 +121,7 @@ export function RedlinerDocument({
   const [showMasked, setShowMasked] = React.useState(false);
   const [highlightMasked, setHighlightMasked] = React.useState(false);
   const [showUnmapped, setShowUnmapped] = React.useState(false);
+  const [showOmittedTurns, setShowOmittedTurns] = React.useState(false);
   const [uncoveredSelection, setUncoveredSelection] = React.useState<{
     sentence: UncoveredSentence;
     seenActiveItemId: string | null;
@@ -192,11 +206,15 @@ export function RedlinerDocument({
     for (const fId of FIELD_IDS) {
       const audit = analysis.fields[fId];
       if (audit && audit.status !== "na") {
-        list.push(...audit.items.filter((i) => i.status !== "na"));
+        list.push(
+          ...audit.items.filter(
+            (i) => i.status !== "na" || i.id === activeItemId
+          )
+        );
       }
     }
     return list;
-  }, [analysis.fields]);
+  }, [analysis.fields, activeItemId]);
 
   const activeItem = React.useMemo(() => {
     if (activeItemId) {
@@ -326,6 +344,86 @@ export function RedlinerDocument({
           </Button>
         </div>
       </div>
+
+      {/* Thread Engine Bar (multi-turn chats only) */}
+      {analysis.thread?.isThread ? (
+        <div
+          aria-label="Thread Engine Controls"
+          className="no-print flex flex-col gap-2 rounded-xl border border-border/85 bg-secondary/45 px-3 py-2.5"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="mr-0.5 font-mono text-[10px] font-semibold tracking-wider text-muted-foreground uppercase">
+                Speakers:
+              </span>
+              {analysis.thread.speakers.map((sp) => {
+                const pillStyle =
+                  sp.role === "client"
+                    ? "border-[#2B7A58]/35 bg-[#2B7A58]/10 text-[#226247] hover:bg-[#2B7A58]/16 dark:border-[#59C39F]/35 dark:bg-[#59C39F]/16 dark:text-[#78D7B6]"
+                    : sp.role === "freelancer"
+                      ? "border-[#9E6118]/35 bg-[#F4E9D8] text-[#8F5512] hover:brightness-97 dark:border-[#E0A055]/35 dark:bg-[#E0A055]/18 dark:text-[#E0A055]"
+                      : "border-border bg-card text-muted-foreground hover:text-foreground";
+                return (
+                  <button
+                    key={sp.name}
+                    type="button"
+                    onClick={() =>
+                      dispatch({
+                        type: "UPDATE_SPEAKER_ROLE",
+                        speaker: sp.name,
+                        role: nextSpeakerRole(sp.role),
+                      })
+                    }
+                    title={`Click to change role for ${sp.name} (Client -> Freelancer -> Unknown)`}
+                    className={`tactile-press cursor-pointer rounded-full border px-2.5 py-0.5 font-mono text-[10px] font-medium transition-colors ${pillStyle}`}
+                  >
+                    {sp.name}: {formatSpeakerRole(sp.role)} ({sp.turnCount})
+                  </button>
+                );
+              })}
+            </div>
+
+            {analysis.thread.distilled ? (
+              <button
+                type="button"
+                onClick={() => setShowOmittedTurns((prev) => !prev)}
+                aria-expanded={showOmittedTurns}
+                className="tactile-press cursor-pointer rounded-full border border-border bg-card px-2.5 py-0.5 font-mono text-[10px] font-medium text-foreground shadow-2xs hover:bg-secondary"
+              >
+                Distilled {analysis.thread.originalCharCount.toLocaleString()} -&gt;{" "}
+                {analysis.thread.distilledCharCount.toLocaleString()} chars -{" "}
+                {analysis.thread.omittedChatterCount} chatter turn
+                {analysis.thread.omittedChatterCount === 1 ? "" : "s"} omitted
+                {analysis.thread.omittedOverflowCount > 0
+                  ? `, ${analysis.thread.omittedOverflowCount} overflow`
+                  : ""}
+              </button>
+            ) : null}
+          </div>
+
+          {showOmittedTurns && analysis.thread.distilled ? (
+            <div className="max-h-36 overflow-y-auto rounded-lg border border-border/75 bg-card/85 px-2.5 py-2 text-[11px] text-muted-foreground">
+              <div className="mb-1 font-mono text-[10px] font-semibold tracking-wider text-muted-foreground uppercase">
+                Omitted Low-Signal Turns
+              </div>
+              <ul className="flex flex-col gap-1">
+                {analysis.thread.turns
+                  .filter((t) => !t.distilled)
+                  .map((t) => (
+                    <li key={t.id} className="font-mono text-[10px] leading-snug">
+                      <span className="font-semibold text-foreground/85">
+                        {t.id} - {t.speaker} ({formatSpeakerRole(t.role)}):
+                      </span>{" "}
+                      <span>
+                        {t.rawText.replace(/\s+/g, " ").trim().slice(0, 140)}
+                      </span>
+                    </li>
+                  ))}
+              </ul>
+            </div>
+          ) : null}
+        </div>
+      ) : null}
 
       {/* Expandable Masked Payload Inspection */}
       <AnimatePresence initial={false}>
@@ -564,7 +662,27 @@ export function RedlinerDocument({
                     {activeMeta.label}
                   </span>
                   <StatusTag display={activeDisplay} />
-                  {activeItem.userEdited ? (
+                  {activeItem.sourceMessageId ? (
+                    <span
+                      className={`inline-flex items-center rounded-full border px-2 py-0.5 font-mono text-[10px] font-medium ${
+                        activeItem.sourceRole === "freelancer"
+                          ? "border-[#9E6118]/35 bg-[#F4E9D8] text-[#8F5512] dark:border-[#E0A055]/35 dark:bg-[#E0A055]/18 dark:text-[#E0A055]"
+                          : "border-border bg-card text-muted-foreground"
+                      }`}
+                    >
+                      {activeItem.sourceMessageId} -{" "}
+                      {activeItem.sourceSpeaker ?? "Speaker"} (
+                      {formatSpeakerRole(activeItem.sourceRole ?? "unknown")})
+                    </span>
+                  ) : null}
+                  {activeItem.isSuperseded ? (
+                    <span className="inline-flex items-center rounded-full border border-border bg-secondary px-2 py-0.5 font-mono text-[10px] font-medium text-muted-foreground">
+                      Superseded
+                      {activeItem.supersededByMessageId
+                        ? ` by ${activeItem.supersededByMessageId}`
+                        : ""}
+                    </span>
+                  ) : activeItem.userEdited ? (
                     <span className="inline-flex items-center gap-1 rounded-full border border-brand/30 bg-brand/10 px-2 py-0.5 font-mono text-[10px] font-medium text-brand">
                       Edited by you
                     </span>
