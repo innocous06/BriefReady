@@ -1,14 +1,14 @@
 # User Testing & Field Research Log
 
-Team: AXILLA | Event: TryHackingMe Round 2 (10-13 Dec 2026)
+Team: AXILLA | Events: TryHackingMe Round 2 (10-13 Dec 2026) & Round 3 (16-19 Dec 2026)
 
-> Note: Entries below summarize verbal walkthroughs and testing sessions conducted by the team across Dec 10-13 (paraphrased from verbal notes rather than verbatim written forms). Raw client messages from walkthroughs are not retained on disk or in any server database under BriefReady's zero-retention privacy design.
+> Note: Round 2 entries below summarize verbal walkthroughs and testing sessions conducted by the team across Dec 10-13 (paraphrased from verbal notes rather than verbatim written forms). Raw client messages from walkthroughs are not retained on disk or in any server database under BriefReady's zero-retention privacy design.
 
 ## 1. 3-Minute Repeatable User Testing Protocol
 
-1. Paste an anonymized client message (or load preloaded sample `R09`), optionally adding background notes in the collapsed **Prior Context** box, and run analysis.
-2. Click at least one amber or red highlight in the **Scope Redliner** to inspect the safety flags, `Risk:` / `Decide:` callout, and `slice[start..end]` proof in the bottom inspector bar, then test `Confirm`, `Confirm Out of Scope`, or `Dismiss Hit`.
-3. Open the **Client Email** tab, toggle between `Full Intake` and `This Message Only` (retiring any already-answered `missing` fields with `Already settled (N/A)`), customize email tone (`professional` / `friendly` / `concise`) and opening/closing text, and inspect the draft preview.
+1. Paste an anonymized client message (or load preloaded sample `R09` or `Sample 4: Multi-Turn Thread`), optionally adding background notes in the collapsed **Prior Context** box, and run analysis.
+2. Inspect highlights and safety flags (`Risk:` / `Decide:` callouts, `slice[start..end]` proof, Decision Diff badges, or Thread Engine speaker role pills), then manually adjust or lock at least one field (`Edited by you`).
+3. Click **Add Client Reply** (or `"Got a reply? Merge client answers"`), load a follow-up reply, review protected edit locks and auto-retired questions in **Merge Diff**, apply to brief, and test `M1`/`M2` tabs and **Undo**.
 
 ## 2. Round 2 User Testing Sessions (`5` Reviewers: `2` Freelancers, `3` Service-Sector Employees)
 
@@ -48,3 +48,24 @@ Team: AXILLA | Event: TryHackingMe Round 2 (10-13 Dec 2026)
 | BUG-08 | Summary & Inspector UI (`BriefPanel`, `RedlinerDocument`, `RequestInput`) | Mixed-status rows displayed confirmed values inside `UNCLEAR`, floating popovers covered message text, and multiline PII badge wrapping broke intake spacing | Fixed status-scoped item selectors for mixed rows, replaced floating popovers with a single anchored bottom Redliner bar, and tightened single-line PII badge/footer spacing |
 | BUG-09 | Scroll, Sticky Dock & Hero SVG (`WorkspaceApp`, `LandingPage`, `ParallaxRidges`) | Collapsed input bar clipped the Readiness/Tabs header, scrolled text bled through sticky gaps, auto-collapse jumped scroll position vertically, desktop export buttons wrapped awkwardly, and hero SVG waves appeared static | Unified Readiness + Tabs + Actions in one sticky block (`top: stickyDockTop`), added `useLayoutEffect` anchor compensation + smooth height collapse, replaced waves with `200%`-width continuous looping SVG paths, and kept tabs/exports single-row on desktop |
 | BUG-10 | Clipboard Fallback (`ClipboardModal`, `QuestionsPanel`, `RequestInput`) | Blocked browser clipboard permissions caused silent copy/paste failures | Added selectable `<textarea>` fallback dialog (`ClipboardModal.tsx`) for exports and explicit permission/empty-clipboard feedback on paste |
+
+## 6. Round 3 Verification & Bug Closure Log (17 Dec 2026)
+
+### Round 2 Quirk Closures & Round 3 Bugs Fixed (`BUG-11` to `BUG-15`)
+
+| ID | Area | Symptom / Defect Found | Root Cause & Resolution |
+| :--- | :--- | :--- | :--- |
+| BUG-11 | Uncovered Sentence Offsets (`masker.ts`, `reducer.ts`) | Promoting an uncovered sentence via `ADD_ITEM_FROM_UNCOVERED` left `maskedStart: 0, maskedEnd: 0` in `.json` exports | Added inverse offset mapper `mapOriginalSpanToMasked()` (and `mapOriginalSpanToDistilled()` for distilled threads + per-message records for merged replies) |
+| BUG-12 | Landing Bakery Card (`LandingPage.tsx`) | Static `"modern"` clause callout showed `slice[10..16]` instead of true substring offsets | Corrected offset label to exact `slice[13..19]: "modern"` matching rendered demo string |
+| BUG-13 | Markdown Question Export (`exportFormat.ts`) | Markdown email export button generated identical text to Plain Text | Formatted Markdown client emails with bold `**Subject:**`, `**Field** (*priority*):` numbering while preserving clean plain text |
+| BUG-14 | Fallback Currency Lookup (`fallback.ts`) | Repeated identical currency strings inside one message collided on `indexOf()` during `compromise` extraction | Tracked per-currency match cursors (`moneySearchCursors`) across non-overlapping `budget` spans |
+| BUG-15 | Thread Headers, Omitted Negations & Comma Negation (`threadParser.ts`, `threadDistiller.ts`, `guards.ts`, `pipeline.ts`) | Multi-word spec headers (`Project goal:`, `Core features:`) misclassified as thread speakers; `[12/10/26, 09:42 AM]` turn timestamps parsed as deadline dates; `"Skip ERP sync, fixed budget is $5,000"` leaked `check_negation` across commas; pre-thread `detectContradictions()` degraded anchored later updates (`$4,500`) to `detected_needs_review`; `minimal` thinking occasionally dropped R09 `"We don't need a blog yet"` | Hardened `isSpecLabel()`, filtered turn headers from scans/dates/uncovered ranges, deferred contradiction checks until post-authority thread governance, split independent comma clauses in `splitClauseByConnectors()`, and added field-scoped `synthesizeOmittedNegatedScopeItems()` |
+
+### Automated End-to-End Round 3 Verification Summary
+
+- **Unit, Type & Build Gate:** `npx tsc --noEmit` (`0` errors), `npm run lint` (`0` errors, `0` warnings), `vitest run` (`17` suites, `97/97` passing tests), and `next build` (`16.4.6` Turbopack clean).
+- **Benchmark Suites:** Verified `eval` (`0.0%` false confirmations in Fallback and Hybrid; `100.0%` traps blocked), `eval:auditor` (`100.0%` local / `90.0%` hybrid catch; `100.0%` explicit retention), `eval:threads` (`0` freelancer false confirmations; `100%` compression & raw offsets; `0.0%` false threads across `13` single-speaker controls), and `eval:merge` (`0.0%` false confirmations; `100.0%` edit-lock retention, question retirement, and `M2`/`M3` offsets across all `8` scenarios).
+- **Headless Playwright Walkthroughs (`1440x900` desktop & `390x844` mobile, `0` console/page errors, `overflowX: false`):**
+  - **Thread Engine Walkthrough:** Loaded `Sample 4: Multi-Turn Thread` on `/workspace` -> verified `Priya: Client (6)` and `Dev: Freelancer (3)` role pills, cycled `Dev` (`Freelancer -> Unknown -> Client -> Freelancer`), verified turn provenance tags (`T5`/`T6`), `Superseded by T6` indicator, Pass-2 Auditor badge, and `/` landing Sample 4 thread counter (`Thread: 9 turns, 2 speakers`).
+  - **Reply Merge Walkthrough:** Loaded `Sample 2 (R09)` on `/workspace` -> edited `Deadline` (`Edited by you`) -> opened `Add Client Reply` -> clicked `Load Sample Client Reply` -> verified Merge Diff (`44% -> 59%` Readiness, `"Protected by your manual edit"`, `"Questions to Auto-Retire"`) -> applied merge -> verified `M1` & `M2` Redliner tabs, `M2` provenance badges/slices, non-blocking Pass-2 Auditor pass on `M2`, and 1-click `Undo` (`59% -> 44%`).
+- **Round 3 Practitioner Re-Testing Status:** Automated verification and script-driven walkthroughs completed on Dec 17, 2026; dedicated Round 3 human practitioner re-testing sessions are pending and will be logged separately if conducted before final submission freeze.
