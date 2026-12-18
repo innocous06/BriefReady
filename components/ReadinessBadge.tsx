@@ -11,7 +11,6 @@ import {
   Sun,
 } from "lucide-react";
 import type { BriefAnalysis } from "@/lib/types/brief";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
   Popover,
@@ -128,7 +127,7 @@ export function ReadinessBadge({
                 {isFallbackMode
                   ? fallbackReason ||
                     "Running 100% locally in your browser. Items require human confirmation."
-                  : "Gemini 3.5 Flash Lite extracts structured JSON; deterministic code checks quotes and safety."}
+                  : "Pass-1 gemini-3.5-flash-lite extracts JSON, Pass-2 gemini-decision-2 audits hidden scope, and deterministic code checks quotes and safety."}
               </TooltipContent>
             </Tooltip>
 
@@ -180,12 +179,9 @@ export function ReadinessBadge({
                     <span className="text-xs font-semibold text-foreground">
                       Custom Gemini API Key
                     </span>
-                    <Badge
-                      variant="outline"
-                      className="rounded-full font-mono text-[10px]"
-                    >
+                    <span className="inline-flex h-5 items-center rounded-full border border-border px-2 py-0.5 font-mono text-[10px] font-medium text-foreground">
                       Session Only
-                    </Badge>
+                    </span>
                   </div>
                   <p className="text-[11px] leading-relaxed text-muted-foreground">
                     Temporary override if testers hit shared RPM limits. Stored

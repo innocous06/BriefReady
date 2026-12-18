@@ -103,7 +103,7 @@ export interface NormalizedTextMap {
   rawEndMap: number[];
 }
 
-export function normalizeWithMap(raw: string): NormalizedTextMap {
+function normalizeWithMap(raw: string): NormalizedTextMap {
   let normalized = "";
   const map: number[] = [];
   const rawEndMap: number[] = [];
@@ -133,6 +133,31 @@ function rangesOverlap(a: TextRange, b: TextRange): boolean {
   return a.start < b.end && b.start < a.end;
 }
 
+function scanMatches(
+  haystack: string,
+  needle: string,
+  caseSensitive: boolean,
+  onMatch: (start: number, end: number) => void
+): void {
+  if (!needle) return;
+  if (caseSensitive) {
+    let from = 0;
+    while (from <= haystack.length - needle.length) {
+      const idx = haystack.indexOf(needle, from);
+      if (idx === -1) break;
+      onMatch(idx, idx + needle.length);
+      from = idx + 1;
+    }
+    return;
+  }
+  const re = new RegExp(escapeRegex(needle), "gi");
+  let match: RegExpExecArray | null;
+  while ((match = re.exec(haystack)) !== null) {
+    onMatch(match.index, match.index + match[0].length);
+    if (match[0].length === 0) re.lastIndex += 1;
+  }
+}
+
 function findRawExactMatches(
   haystack: string,
   needle: string,
@@ -140,42 +165,12 @@ function findRawExactMatches(
 ): QuoteMatch[] {
   const trimmed = needle.trim();
   if (!trimmed) return [];
-
-  if (caseSensitive) {
-    const matches: QuoteMatch[] = [];
-    let from = 0;
-    while (from <= haystack.length - trimmed.length) {
-      const idx = haystack.indexOf(trimmed, from);
-      if (idx === -1) break;
-      const start = idx;
-      const end = idx + trimmed.length;
-      if (!splitsSurrogate(haystack, start, end)) {
-        matches.push({
-          start,
-          end,
-          matchedText: haystack.slice(start, end),
-        });
-      }
-      from = idx + 1;
-    }
-    return matches;
-  }
-
-  const re = new RegExp(escapeRegex(trimmed), "gi");
   const matches: QuoteMatch[] = [];
-  let match: RegExpExecArray | null;
-  while ((match = re.exec(haystack)) !== null) {
-    const start = match.index;
-    const end = start + match[0].length;
+  scanMatches(haystack, trimmed, caseSensitive, (start, end) => {
     if (!splitsSurrogate(haystack, start, end)) {
-      matches.push({
-        start,
-        end,
-        matchedText: haystack.slice(start, end),
-      });
+      matches.push({ start, end, matchedText: haystack.slice(start, end) });
     }
-    if (match[0].length === 0) re.lastIndex += 1;
-  }
+  });
   return matches;
 }
 
@@ -189,49 +184,22 @@ function findNormalizedExactMatches(
 
   const { normalized, map, rawEndMap } = normalizeWithMap(rawHaystack);
   const matches: QuoteMatch[] = [];
-  const pushProjected = (normStart: number, normEnd: number) => {
+  scanMatches(normalized, normNeedle, caseSensitive, (normStart, normEnd) => {
     if (normEnd <= normStart || normStart < 0 || normEnd > normalized.length) {
       return;
     }
     // Reject partial matches inside an expanded multi-char fold (e.g. 1 dot inside single-char ellipsis)
-    if (normStart > 0 && map[normStart] === map[normStart - 1]) {
-      return;
-    }
-    if (
-      normEnd < normalized.length &&
-      map[normEnd] === map[normEnd - 1]
-    ) {
-      return;
-    }
+    if (normStart > 0 && map[normStart] === map[normStart - 1]) return;
+    if (normEnd < normalized.length && map[normEnd] === map[normEnd - 1]) return;
     const rawStart = map[normStart];
     const rawEnd = rawEndMap[normEnd - 1];
-    if (splitsSurrogate(rawHaystack, rawStart, rawEnd)) {
-      return;
-    }
+    if (splitsSurrogate(rawHaystack, rawStart, rawEnd)) return;
     matches.push({
       start: rawStart,
       end: rawEnd,
       matchedText: rawHaystack.slice(rawStart, rawEnd),
     });
-  };
-
-  if (caseSensitive) {
-    let from = 0;
-    while (from <= normalized.length - normNeedle.length) {
-      const idx = normalized.indexOf(normNeedle, from);
-      if (idx === -1) break;
-      pushProjected(idx, idx + normNeedle.length);
-      from = idx + 1;
-    }
-    return matches;
-  }
-
-  const re = new RegExp(escapeRegex(normNeedle), "gi");
-  let match: RegExpExecArray | null;
-  while ((match = re.exec(normalized)) !== null) {
-    pushProjected(match.index, match.index + match[0].length);
-    if (match[0].length === 0) re.lastIndex += 1;
-  }
+  });
   return matches;
 }
 
@@ -268,7 +236,7 @@ export function verifyQuoteInMaskedText(
   return unclaimed ?? matches[0];
 }
 
-function isSentencePeriodAt(text: string, dotIndex: number): boolean {
+export function isSentencePeriodAt(text: string, dotIndex: number): boolean {
   const prev = dotIndex > 0 ? text[dotIndex - 1] : "";
   const next = dotIndex + 1 < text.length ? text[dotIndex + 1] : "";
 
@@ -356,93 +324,15 @@ export function sliceContextClause(
 }
 
 const CITATION_STOPWORDS = new Set([
-  "a",
-  "all",
-  "am",
-  "an",
-  "and",
-  "any",
-  "are",
-  "as",
-  "at",
-  "be",
-  "been",
-  "being",
-  "but",
-  "by",
-  "can",
-  "could",
-  "did",
-  "do",
-  "does",
-  "for",
-  "from",
-  "had",
-  "has",
-  "have",
-  "he",
-  "her",
-  "here",
-  "hers",
-  "him",
-  "his",
-  "i",
-  "if",
-  "in",
-  "is",
-  "it",
-  "its",
-  "just",
-  "may",
-  "me",
-  "might",
-  "must",
-  "my",
-  "no",
-  "not",
-  "of",
-  "ok",
-  "okay",
-  "on",
-  "or",
-  "our",
-  "ours",
-  "really",
-  "shall",
-  "she",
-  "should",
-  "so",
-  "some",
-  "sure",
-  "that",
-  "the",
-  "their",
-  "theirs",
-  "them",
-  "there",
-  "these",
-  "they",
-  "this",
-  "those",
-  "to",
-  "us",
-  "very",
-  "was",
-  "we",
-  "well",
-  "were",
-  "what",
-  "when",
-  "where",
-  "which",
-  "who",
-  "will",
-  "with",
-  "would",
-  "yes",
-  "you",
-  "your",
-  "yours",
+  "a", "all", "am", "an", "and", "any", "are", "as", "at", "be", "been",
+  "being", "but", "by", "can", "could", "did", "do", "does", "for", "from",
+  "had", "has", "have", "he", "her", "here", "hers", "him", "his", "i", "if",
+  "in", "is", "it", "its", "just", "may", "me", "might", "must", "my", "no",
+  "not", "of", "ok", "okay", "on", "or", "our", "ours", "really", "shall",
+  "she", "should", "so", "some", "sure", "that", "the", "their", "theirs",
+  "them", "there", "these", "they", "this", "those", "to", "us", "very",
+  "was", "we", "well", "were", "what", "when", "where", "which", "who",
+  "will", "with", "would", "yes", "you", "your", "yours",
 ]);
 
 const PLACEHOLDER_TOKEN_REGEX = /\[(?:EMAIL|PHONE|URL)_\d+\]/i;

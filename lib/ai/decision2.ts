@@ -1,9 +1,17 @@
 import { GoogleGenAI, type Decisions } from "@google/genai";
+import {
+  AUDIT_CATEGORY_COPY,
+  isInvalidApiKeyError,
+  isRateLimitError,
+  isTransientApiError,
+  runWithTimeout,
+  sanitizeApiError,
+  sleep,
+} from "@/lib/ai/apiUtils";
 import type { AuditVerdictItem, FieldId } from "@/lib/types/brief";
 
 export const DEFAULT_DECISION_MODEL = "gemini-decision-2";
 export const DEFAULT_INTERACTIVE_TIMEOUT_MS = 6_000;
-export const DEFAULT_BATCH_TIMEOUT_MS = 45_000;
 
 export interface Decision2CallOptions {
   timeoutMs?: number;
@@ -74,73 +82,6 @@ function round3(n: number): number {
   return Math.round(n * 1000) / 1000;
 }
 
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-function getHttpStatus(err: unknown): number | undefined {
-  if (!err || typeof err !== "object") return undefined;
-  const s =
-    (err as { status?: number; statusCode?: number }).status ??
-    (err as { statusCode?: number }).statusCode;
-  return typeof s === "number" ? s : undefined;
-}
-
-function isRateLimitError(err: unknown): boolean {
-  if (getHttpStatus(err) === 429) return true;
-  const msg = err instanceof Error ? err.message : String(err);
-  return /429|too_many_requests|rate limit|resource_exhausted|quota/i.test(msg);
-}
-
-function isInvalidApiKeyError(err: unknown): boolean {
-  const status = getHttpStatus(err);
-  if (status === 401 || status === 403) return true;
-  const msg = err instanceof Error ? err.message : String(err);
-  return /api[_\s-]?key[_\s-]?(invalid|not[_\s-]?valid|expired)|permission_denied|unauthenticated/i.test(
-    msg
-  );
-}
-
-function isTransientDecisionError(err: unknown): boolean {
-  const status = getHttpStatus(err);
-  if (
-    status === 429 ||
-    status === 500 ||
-    status === 502 ||
-    status === 503 ||
-    status === 504
-  ) {
-    return true;
-  }
-  const msg = err instanceof Error ? err.message : String(err);
-  return /429|503|rate limit|resource_exhausted|high demand|temporarily unavailable|timed out|ETIMEDOUT|ECONNRESET/i.test(
-    msg
-  );
-}
-
-async function runWithTimeout<T>(
-  promise: Promise<T>,
-  timeoutMs: number
-): Promise<T> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const timeoutPromise = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => {
-      reject(
-        new Decision2ApiError(
-          `Decisions API timed out after ${timeoutMs}ms`,
-          503,
-          "ai_unavailable"
-        )
-      );
-    }, Math.max(50, timeoutMs));
-  });
-  try {
-    return await Promise.race([promise, timeoutPromise]);
-  } finally {
-    if (timer) clearTimeout(timer);
-  }
-}
-
 async function callDecisionsApi(
   input: string,
   questions: Decisions.CreateDecisionRequest["questions"],
@@ -175,7 +116,13 @@ async function callDecisionsApi(
           input,
           questions,
         }),
-        timeoutMs
+        timeoutMs,
+        () =>
+          new Decision2ApiError(
+            `Decisions API timed out after ${timeoutMs}ms`,
+            503,
+            "ai_unavailable"
+          )
       );
       const latencyMs = performance.now() - startedAt;
       const totalInputTokens =
@@ -186,9 +133,8 @@ async function callDecisionsApi(
       return { response, latencyMs, totalInputTokens, attempts: attempt + 1 };
     } catch (err) {
       lastErr = err;
-      if (attempt + 1 < maxAttempts && isTransientDecisionError(err)) {
-        const waitMs = 1500 * (attempt + 1);
-        await sleep(waitMs);
+      if (attempt + 1 < maxAttempts && isTransientApiError(err, true)) {
+        await sleep(1500 * (attempt + 1));
         continue;
       }
       break;
@@ -212,9 +158,8 @@ async function callDecisionsApi(
       "invalid_api_key"
     );
   }
-  const msg = lastErr instanceof Error ? lastErr.message : String(lastErr);
   throw new Decision2ApiError(
-    `Decisions API request failed: ${msg}`,
+    `Decisions API request failed: ${sanitizeApiError(lastErr)}`,
     503,
     "ai_unavailable"
   );
@@ -260,54 +205,6 @@ function buildUntrustedMessageInput(maskedText: string): string {
   ].join("\n");
 }
 
-const AUDIT_CATEGORY_COPY: Record<
-  Exclude<Decision2AuditCategory, "explicit_keep" | "other_hidden_scope">,
-  { reason: string; suggestedQuestion: string }
-> = {
-  auth_login: {
-    reason:
-      "Mentions login or user accounts without specifying sign-in methods, password reset, or user role permissions.",
-    suggestedQuestion:
-      "For authentication, which sign-in methods (e.g., email/password, Google SSO, magic link), password reset flow, and user roles are needed?",
-  },
-  payments_checkout: {
-    reason:
-      "Mentions payments or checkout without specifying processor, one-time vs recurring pricing, taxes, or refunds.",
-    suggestedQuestion:
-      "Which payment provider (e.g., Stripe, Razorpay) should be used, is pricing one-time or subscription, and do you need tax/refund handling?",
-  },
-  booking_scheduling: {
-    reason:
-      "Mentions booking or appointments without specifying an embed tool or timezone, buffer, cancellation, or deposit rules.",
-    suggestedQuestion:
-      "Will booking use an existing tool embed (like Calendly) or custom calendar rules (timezones, buffer times, cancellations, deposits)?",
-  },
-  cms_admin: {
-    reason:
-      "Mentions a CMS or dashboard without naming the platform, editable fields/collections, metrics, or admin permissions.",
-    suggestedQuestion:
-      "Which CMS platform is expected (or custom), which exact collections/metrics appear on the dashboard, and who gets admin edit access?",
-  },
-  multilingual: {
-    reason:
-      "Mentions multi-language support without naming both the target languages and who provides translated copy.",
-    suggestedQuestion:
-      "Which exact languages are required for v1, and will your team supply translations or expect automated/agency copy?",
-  },
-  third_party_integration: {
-    reason:
-      "Mentions CRM/API/ERP sync without naming the external system, synced records, and sync direction.",
-    suggestedQuestion:
-      "Which external system (e.g., HubSpot, Salesforce, NetSuite) should integrate, which entities sync, and is sync one-way or two-way?",
-  },
-  search_filtering: {
-    reason:
-      "Mentions search or advanced filters without specifying which entities are indexed or which filter criteria apply.",
-    suggestedQuestion:
-      "Which items should be searchable (e.g., catalog products, docs, listings) and which exact filter attributes should be supported?",
-  },
-};
-
 function buildDeterministicAuditCopy(
   item: Decision2ItemInput,
   category: string,
@@ -324,16 +221,9 @@ function buildDeterministicAuditCopy(
     };
   }
 
-  if (
-    category === "auth_login" ||
-    category === "payments_checkout" ||
-    category === "booking_scheduling" ||
-    category === "cms_admin" ||
-    category === "multilingual" ||
-    category === "third_party_integration" ||
-    category === "search_filtering"
-  ) {
-    const template = AUDIT_CATEGORY_COPY[category];
+  if (Object.prototype.hasOwnProperty.call(AUDIT_CATEGORY_COPY, category)) {
+    const key = category as keyof typeof AUDIT_CATEGORY_COPY;
+    const template = AUDIT_CATEGORY_COPY[key];
     return {
       reason: template.reason,
       assumptionTag: category,

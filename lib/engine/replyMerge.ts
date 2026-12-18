@@ -16,7 +16,10 @@ import { maskPII } from "@/lib/engine/masker";
 import {
   deriveFieldStatus,
   hasSafetyFlags,
+  isInactiveItem,
+  isNegatedItem,
   itemsShareCapabilityTarget,
+  markSuperseded,
 } from "@/lib/engine/guards";
 import {
   buildPrioritizedQuestions,
@@ -27,7 +30,7 @@ import {
   findUncoveredSentences,
 } from "@/lib/engine/uncovered";
 
-export const SINGLE_CARDINALITY_MERGE_FIELDS = new Set<FieldId>([
+const SINGLE_CARDINALITY_MERGE_FIELDS = new Set<FieldId>([
   "project_goal_audience",
   "deadline",
   "budget",
@@ -102,17 +105,6 @@ function isCleanPromotionItem(item: VerifiedItem): boolean {
   );
 }
 
-function isSameCapability(a: VerifiedItem, b: VerifiedItem): boolean {
-  return itemsShareCapabilityTarget(a, b);
-}
-
-function isNegatedItem(item: VerifiedItem): boolean {
-  return (
-    item.polarity === "exclude" ||
-    item.flags.some((f) => f.startsWith("check_negation:"))
-  );
-}
-
 function buildInitialMessages(current: BriefAnalysis): MergedMessageRecord[] {
   if (current.messages && current.messages.length > 0) {
     return [...current.messages];
@@ -130,7 +122,7 @@ function buildInitialMessages(current: BriefAnalysis): MergedMessageRecord[] {
   ];
 }
 
-function filterItemsForM1Coverage(
+export function filterFieldsForM1Coverage(
   fields: Record<FieldId, FieldAudit>
 ): Record<FieldId, FieldAudit> {
   const out = {} as Record<FieldId, FieldAudit>;
@@ -272,8 +264,8 @@ export function computeReplyMergePreview(
 
     const beforeStatus: ItemStatus = currentAudit.status;
     const beforeValue = summarizeFieldValue(currentAudit);
-
-    if (incomingCandidates.length === 0) {
+    const pushUnchangedOrLocked = (locked = false) => {
+      if (locked) lockedFieldIds.push(fieldId);
       mergedFields[fieldId] = {
         fieldId,
         status: beforeStatus,
@@ -286,55 +278,25 @@ export function computeReplyMergePreview(
         beforeValue,
         afterValue: beforeValue,
         sourceMessageId: nextMessageId,
-        action: "unchanged",
+        ...(locked ? { lockedByUserEdit: true } : {}),
+        action: locked ? "locked" : "unchanged",
       });
+    };
+
+    if (incomingCandidates.length === 0) {
+      pushUnchangedOrLocked(false);
       continue;
     }
 
     const unlocked = unlockSet.has(fieldId);
-    const hasManualEdit =
-      hasManualItemEditLock(baseItems) || isManualNaField(currentAudit);
     const isSingleCardinality = SINGLE_CARDINALITY_MERGE_FIELDS.has(fieldId);
+    const shouldLockField =
+      !unlocked &&
+      (isManualNaField(currentAudit) ||
+        (isSingleCardinality && hasManualItemEditLock(baseItems)));
 
-    // Single-cardinality lock protection (100% human edit & manual N/A lock unless unlocked)
-    if (isSingleCardinality && hasManualEdit && !unlocked) {
-      lockedFieldIds.push(fieldId);
-      mergedFields[fieldId] = {
-        fieldId,
-        status: beforeStatus,
-        items: baseItems,
-      };
-      diffs.push({
-        fieldId,
-        beforeStatus,
-        afterStatus: beforeStatus,
-        beforeValue,
-        afterValue: beforeValue,
-        sourceMessageId: nextMessageId,
-        lockedByUserEdit: true,
-        action: "locked",
-      });
-      continue;
-    }
-
-    // Multi-cardinality manual-N/A field lock unless unlocked
-    if (!isSingleCardinality && isManualNaField(currentAudit) && !unlocked) {
-      lockedFieldIds.push(fieldId);
-      mergedFields[fieldId] = {
-        fieldId,
-        status: beforeStatus,
-        items: baseItems,
-      };
-      diffs.push({
-        fieldId,
-        beforeStatus,
-        afterStatus: beforeStatus,
-        beforeValue,
-        afterValue: beforeValue,
-        sourceMessageId: nextMessageId,
-        lockedByUserEdit: true,
-        action: "locked",
-      });
+    if (shouldLockField) {
+      pushUnchangedOrLocked(true);
       continue;
     }
 
@@ -348,20 +310,7 @@ export function computeReplyMergePreview(
           : incomingCandidates;
 
       if (filteredIncoming.length === 0) {
-        mergedFields[fieldId] = {
-          fieldId,
-          status: beforeStatus,
-          items: baseItems,
-        };
-        diffs.push({
-          fieldId,
-          beforeStatus,
-          afterStatus: beforeStatus,
-          beforeValue,
-          afterValue: beforeValue,
-          sourceMessageId: nextMessageId,
-          action: "unchanged",
-        });
+        pushUnchangedOrLocked(false);
         continue;
       }
 
@@ -380,20 +329,7 @@ export function computeReplyMergePreview(
         activeExistingClean[0].value.trim().toLowerCase() ===
           filteredIncoming[0].value.trim().toLowerCase()
       ) {
-        mergedFields[fieldId] = {
-          fieldId,
-          status: beforeStatus,
-          items: baseItems,
-        };
-        diffs.push({
-          fieldId,
-          beforeStatus,
-          afterStatus: beforeStatus,
-          beforeValue,
-          afterValue: beforeValue,
-          sourceMessageId: nextMessageId,
-          action: "unchanged",
-        });
+        pushUnchangedOrLocked(false);
         continue;
       }
 
@@ -404,7 +340,7 @@ export function computeReplyMergePreview(
         // Clean reply value supersedes any earlier unedited/unlocked items on single-cardinality field
         nextItems = [
           ...baseItems.map((item) => {
-            if (item.isSuperseded || item.status === "na") return item;
+            if (isInactiveItem(item)) return item;
             if (
               !unlocked &&
               (item.userEdited === true ||
@@ -412,13 +348,7 @@ export function computeReplyMergePreview(
             ) {
               return item;
             }
-            return {
-              ...item,
-              preAuthorityStatus: item.preAuthorityStatus ?? item.status,
-              status: "na" as const,
-              isSuperseded: true,
-              supersededByMessageId: nextMessageId,
-            };
+            return markSuperseded(item, nextMessageId);
           }),
           ...filteredIncoming,
         ];
@@ -428,30 +358,16 @@ export function computeReplyMergePreview(
         // or delete existing confirmed clean commitments; append for human sign-off.
         const activeKeys = new Set(
           baseItems
-            .filter((i) => !i.isSuperseded && i.status !== "na")
+            .filter((i) => !isInactiveItem(i))
             .map((i) => `${i.value.trim().toLowerCase()}::${i.polarity}`)
         );
         const dedupedIncoming = filteredIncoming.filter(
           (c) => !activeKeys.has(`${c.value.trim().toLowerCase()}::${c.polarity}`)
         );
         if (dedupedIncoming.length === 0) {
-          mergedFields[fieldId] = {
-            fieldId,
-            status: beforeStatus,
-            items: baseItems,
-          };
-          diffs.push({
-            fieldId,
-            beforeStatus,
-            afterStatus: beforeStatus,
-            beforeValue,
-            afterValue: beforeValue,
-            sourceMessageId: nextMessageId,
-            action: "unchanged",
-          });
+          pushUnchangedOrLocked(false);
           continue;
         }
-        // Only supersede earlier UNCLEAR/MISSING/NEEDS_REVIEW unedited items if non-flagged fallback/update arrives
         nextItems = [...baseItems, ...dedupedIncoming];
         action = "flagged";
       }
@@ -507,8 +423,8 @@ export function computeReplyMergePreview(
         let blockedByLockedItem = false;
         if (!rIsThirdParty) {
           workingItems = workingItems.map((eItem) => {
-            if (eItem.isSuperseded || eItem.status === "na") return eItem;
-            if (!isSameCapability(eItem, rItem)) return eItem;
+            if (isInactiveItem(eItem)) return eItem;
+            if (!itemsShareCapabilityTarget(eItem, rItem)) return eItem;
             const eIsNeg = isNegatedItem(eItem);
             if (eIsNeg === rIsNeg) return eItem;
 
@@ -523,23 +439,8 @@ export function computeReplyMergePreview(
 
             // Reversal: supersede unedited earlier exclusion on clean M2 inclusion,
             // or supersede unedited earlier inclusion on explicit M2 exclusion.
-            if (eIsNeg && !rIsNeg && !hasSafetyFlags(rItem.flags)) {
-              return {
-                ...eItem,
-                preAuthorityStatus: eItem.preAuthorityStatus ?? eItem.status,
-                status: "na" as const,
-                isSuperseded: true,
-                supersededByMessageId: nextMessageId,
-              };
-            }
-            if (!eIsNeg && rIsNeg) {
-              return {
-                ...eItem,
-                preAuthorityStatus: eItem.preAuthorityStatus ?? eItem.status,
-                status: "na" as const,
-                isSuperseded: true,
-                supersededByMessageId: nextMessageId,
-              };
+            if ((eIsNeg && !rIsNeg && !hasSafetyFlags(rItem.flags)) || (!eIsNeg && rIsNeg)) {
+              return markSuperseded(eItem, nextMessageId);
             }
             return eItem;
           });
@@ -615,22 +516,25 @@ export function computeReplyMergePreview(
   for (const [incomingField, peerField] of scopePairs) {
     const incomingAudit = mergedFields[incomingField];
     const peerAudit = mergedFields[peerField];
-    if (!incomingAudit || !peerAudit || unlockSet.has(peerField)) continue;
+    if (!incomingAudit || !peerAudit) continue;
+    if (isManualNaField(peerAudit) && !unlockSet.has(peerField)) continue;
 
     const newFromReply = incomingAudit.items.filter(
-      (i) => i.sourceMessageId === nextMessageId && !i.isSuperseded && i.status !== "na"
+      (i) => i.sourceMessageId === nextMessageId && !isInactiveItem(i)
     );
     if (newFromReply.length === 0) continue;
 
     let peerChanged = false;
     const nextPeerItems = peerAudit.items.map((peerItem) => {
-      if (peerItem.isSuperseded || peerItem.status === "na") return peerItem;
+      if (isInactiveItem(peerItem)) return peerItem;
       if (peerItem.sourceMessageId === nextMessageId) return peerItem;
-      if (peerItem.userEdited || peerItem.auditorOverriddenByUser) return peerItem;
+      if (!unlockSet.has(peerField) && (peerItem.userEdited || peerItem.auditorOverriddenByUser)) {
+        return peerItem;
+      }
 
       const peerNeg = isNegatedItem(peerItem);
       const reversingReply = newFromReply.find((rItem) => {
-        if (!isSameCapability(peerItem, rItem)) return false;
+        if (!itemsShareCapabilityTarget(peerItem, rItem)) return false;
         const rIsThirdParty = rItem.flags.some((f) =>
           f.startsWith("third_party_reference:")
         );
@@ -643,13 +547,7 @@ export function computeReplyMergePreview(
       if (!reversingReply) return peerItem;
 
       peerChanged = true;
-      return {
-        ...peerItem,
-        preAuthorityStatus: peerItem.preAuthorityStatus ?? peerItem.status,
-        status: "na" as const,
-        isSuperseded: true,
-        supersededByMessageId: nextMessageId,
-      };
+      return markSuperseded(peerItem, nextMessageId);
     });
 
     if (peerChanged) {
@@ -700,7 +598,7 @@ export function computeReplyMergePreview(
     return targetStatus === "confirmed" || targetStatus === "na";
   });
 
-  const m1Fields = filterItemsForM1Coverage(mergedFields);
+  const m1Fields = filterFieldsForM1Coverage(mergedFields);
   const uncoveredSentences = findUncoveredSentences(
     currentAnalysis.originalText,
     collectVerifiedOriginalRanges(m1Fields)

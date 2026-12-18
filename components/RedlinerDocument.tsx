@@ -8,7 +8,6 @@ import {
   MessageSquarePlus,
   Pencil,
   Plus,
-  RotateCcw,
   X,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -31,10 +30,13 @@ import {
 import { getPrimaryCallout } from "@/lib/engine/flagCallouts";
 import type { WorkspaceAction } from "@/lib/engine/reducer";
 import {
+  getItemDisplay,
   getSegmentDisplay,
-  OUT_OF_SCOPE_DISPLAY,
-  STATUS_DISPLAY,
 } from "@/components/statusStyles";
+import {
+  formatSpeakerRole,
+  ItemMetaBadges,
+} from "@/components/uiHelpers";
 import { StatusTag } from "@/components/StatusTag";
 import { Button } from "@/components/ui/button";
 
@@ -46,23 +48,9 @@ function nextSpeakerRole(role: SourceRole): SourceRole {
   return "client";
 }
 
-function formatSpeakerRole(role: SourceRole): string {
-  if (role === "client") return "Client";
-  if (role === "freelancer") return "Freelancer";
-  return "Unknown";
-}
-
 function resolveItemMessageId(item: VerifiedItem): string {
   if (!item.sourceMessageId || /^T\d+$/.test(item.sourceMessageId)) {
     return "M1";
-  }
-  return item.sourceMessageId;
-}
-
-function formatMessageProvenanceLabel(item: VerifiedItem): string | null {
-  if (!item.sourceMessageId) return null;
-  if (/^T\d+$/.test(item.sourceMessageId)) {
-    return `${item.sourceMessageId} - ${item.sourceSpeaker ?? "Speaker"} (${formatSpeakerRole(item.sourceRole ?? "unknown")})`;
   }
   return item.sourceMessageId;
 }
@@ -352,12 +340,7 @@ export function RedlinerDocument({
   }, [segments]);
 
   const activeMeta = activeItem ? FIELD_META_BY_ID[activeItem.fieldId] : null;
-  const activeDisplay = activeItem
-    ? activeItem.status === "confirmed" &&
-      (activeItem.isOutOfScope || activeItem.polarity === "exclude")
-      ? OUT_OF_SCOPE_DISPLAY
-      : STATUS_DISPLAY[activeItem.status]
-    : null;
+  const activeDisplay = activeItem ? getItemDisplay(activeItem) : null;
   const activeCallout = activeItem ? getPrimaryCallout(activeItem) : null;
   const activeHasNegation = activeItem
     ? activeItem.polarity === "exclude" ||
@@ -381,7 +364,124 @@ export function RedlinerDocument({
   }, [activeItem, allActiveItems, overlappingIds]);
 
   const isEditingValue =
-    Boolean(activeItem) && editingForItemId === activeItem?.id;
+    Boolean(activeItem && !activeItem.isSuperseded) &&
+    editingForItemId === activeItem?.id;
+
+  const inspectorActions: ReadonlyArray<{
+    key: string;
+    show?: boolean;
+    label: string;
+    variant: "default" | "outline" | "ghost";
+    className: string;
+    icon?: React.ReactNode;
+    onClick: () => void;
+  }> =
+    activeItem && activeMeta && !activeItem.isSuperseded
+      ? [
+          {
+            key: "override",
+            show: activeItem.auditorVerdict === "downgrade",
+            label: "Override Auditor",
+            variant: "outline",
+            className:
+              "tactile-press h-7 rounded-lg border-brand/45 bg-brand/10 px-2.5 text-[11px] font-medium text-brand hover:bg-brand/18",
+            onClick: () => {
+              dispatch({
+                type: "OVERRIDE_AUDITOR_KEEP",
+                fieldId: activeItem.fieldId,
+                itemId: activeItem.id,
+              });
+              toast.success(`Overrode Auditor: kept ${activeMeta.label}`);
+            },
+          },
+          {
+            key: "confirm",
+            label: "Confirm",
+            variant: activeHasNegation ? "outline" : "default",
+            className: `tactile-press h-7 rounded-lg px-2.5 text-[11px] ${
+              !activeHasNegation
+                ? "bg-brand text-brand-foreground hover:brightness-110"
+                : "border-border bg-card"
+            }`,
+            onClick: () => {
+              dispatch({
+                type: "ACCEPT_AS_DELIVERABLE",
+                fieldId: activeItem.fieldId,
+                itemId: activeItem.id,
+              });
+              toast.success(`Confirmed ${activeMeta.label}`);
+            },
+          },
+          {
+            key: "oos",
+            label: "Confirm Out of Scope",
+            variant: activeHasNegation ? "default" : "outline",
+            className: `tactile-press h-7 rounded-lg px-2.5 text-[11px] ${
+              activeHasNegation
+                ? "bg-[#21766B] text-white hover:brightness-110 dark:bg-[#52BFA9] dark:text-[#111]"
+                : "border-border bg-card"
+            }`,
+            onClick: () => {
+              dispatch({
+                type: "CONFIRM_OUT_OF_SCOPE",
+                fieldId: activeItem.fieldId,
+                itemId: activeItem.id,
+              });
+              toast.success(`Marked ${activeMeta.label} as Out of Scope`);
+            },
+          },
+          {
+            key: "downgrade",
+            label: "Downgrade",
+            variant: "outline",
+            className: "tactile-press h-7 rounded-lg border-border bg-card px-2.5 text-[11px]",
+            onClick: () =>
+              dispatch({
+                type: "DOWNGRADE_TO_UNCLEAR",
+                fieldId: activeItem.fieldId,
+                itemId: activeItem.id,
+              }),
+          },
+          {
+            key: "na",
+            label: "Mark N/A",
+            variant: "outline",
+            className: "tactile-press h-7 rounded-lg border-border bg-card px-2.5 text-[11px]",
+            onClick: () => {
+              dispatch({
+                type: "MARK_FIELD_NA",
+                fieldId: activeItem.fieldId,
+              });
+              toast.success(`Marked ${activeMeta.label} N/A`);
+            },
+          },
+          {
+            key: "question",
+            label: "Add Question",
+            variant: "ghost",
+            icon: <MessageSquarePlus className="size-3" />,
+            className: "tactile-press h-7 gap-1 rounded-lg px-2.5 text-[11px] text-brand hover:bg-brand/10",
+            onClick: () =>
+              dispatch({
+                type: "FOCUS_QUESTION_FOR_ITEM",
+                fieldId: activeItem.fieldId,
+                itemId: activeItem.id,
+              }),
+          },
+          {
+            key: "dismiss",
+            label: "Dismiss Hit",
+            variant: "ghost",
+            className: "tactile-press h-7 rounded-lg px-2.5 text-[11px] text-muted-foreground hover:text-destructive",
+            onClick: () =>
+              dispatch({
+                type: "DISMISS_ITEM",
+                fieldId: activeItem.fieldId,
+                itemId: activeItem.id,
+              }),
+          },
+        ]
+      : [];
 
   const handleSegmentClick = (items: readonly VerifiedItem[]) => {
     if (items.length === 0) return;
@@ -822,59 +922,17 @@ export function RedlinerDocument({
                     {activeMeta.label}
                   </span>
                   <StatusTag display={activeDisplay} />
-                  {formatMessageProvenanceLabel(activeItem) ? (
-                    <span
-                      className={`inline-flex items-center rounded-full border px-2 py-0.5 font-mono text-[10px] font-medium ${
-                        activeItem.sourceRole === "freelancer"
-                          ? "border-[#9E6118]/35 bg-[#F4E9D8] text-[#8F5512] dark:border-[#E0A055]/35 dark:bg-[#E0A055]/18 dark:text-[#E0A055]"
-                          : "border-border bg-card text-muted-foreground"
-                      }`}
-                    >
-                      {formatMessageProvenanceLabel(activeItem)}
-                    </span>
-                  ) : null}
-                  {activeItem.isSuperseded ? (
-                    <span className="inline-flex items-center rounded-full border border-border bg-secondary px-2 py-0.5 font-mono text-[10px] font-medium text-muted-foreground">
-                      Superseded
-                      {activeItem.supersededByMessageId
-                        ? ` by ${activeItem.supersededByMessageId}`
-                        : ""}
-                    </span>
-                  ) : activeItem.userEdited ? (
-                    <span className="inline-flex items-center gap-1 rounded-full border border-brand/30 bg-brand/10 px-2 py-0.5 font-mono text-[10px] font-medium text-brand">
-                      Edited by you
-                    </span>
-                  ) : activeItem.auditorVerdict === "downgrade" ? (
-                    <span className="inline-flex items-center gap-1 rounded-full border border-[#9E6118]/35 bg-[#F4E9D8] px-2 py-0.5 font-mono text-[10px] font-medium text-[#8F5512] dark:border-[#E0A055]/35 dark:bg-[#E0A055]/18 dark:text-[#E0A055]">
-                      Auditor downgraded (Pass 1 Confirmed -&gt; Unclear
-                      {typeof activeItem.auditorConfidence === "number"
-                        ? ` | ${Math.round(activeItem.auditorConfidence * 100)}% conf`
-                        : ""}
-                      )
-                    </span>
-                  ) : activeItem.status === "confirmed" &&
-                    activeItem.auditorVerdict === "keep" ? (
-                    <span className="inline-flex items-center gap-1 rounded-full border border-[#2B7A58]/30 bg-[#2B7A58]/10 px-2 py-0.5 font-mono text-[10px] font-medium text-[#2B7A58] dark:border-[#59C39F]/35 dark:bg-[#59C39F]/16 dark:text-[#59C39F]">
-                      Audit verified
-                    </span>
-                  ) : null}
-                  {activeItem.userEdited && activeItem.originalValue ? (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        dispatch({
-                          type: "RESTORE_ITEM_VALUE",
-                          fieldId: activeItem.fieldId,
-                          itemId: activeItem.id,
-                        });
-                        toast.success("Restored original extracted value");
-                      }}
-                      className="inline-flex items-center gap-1 text-[11px] font-medium text-muted-foreground hover:text-foreground"
-                    >
-                      <RotateCcw className="size-3" />
-                      Restore
-                    </button>
-                  ) : null}
+                  <ItemMetaBadges
+                    item={activeItem}
+                    onRestore={() => {
+                      dispatch({
+                        type: "RESTORE_ITEM_VALUE",
+                        fieldId: activeItem.fieldId,
+                        itemId: activeItem.id,
+                      });
+                      toast.success("Restored original extracted value");
+                    }}
+                  />
                 </div>
 
                 {overlappingPeers.length > 1 ? (
@@ -910,18 +968,20 @@ export function RedlinerDocument({
                       ? `slice[${activeItem.origStart}..${activeItem.origEnd}]: "${activeRawSlice}"`
                       : `manual_entry: "${activeItem.value}"`}
                   </span>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setEditingForItemId((prev) =>
-                        prev === activeItem.id ? null : activeItem.id
-                      )
-                    }
-                    className="inline-flex shrink-0 items-center gap-1 font-medium text-muted-foreground hover:text-foreground"
-                  >
-                    <Pencil className="size-3" />
-                    {isEditingValue ? "Close editor" : "Edit value"}
-                  </button>
+                  {!activeItem.isSuperseded ? (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setEditingForItemId((prev) =>
+                          prev === activeItem.id ? null : activeItem.id
+                        )
+                      }
+                      className="inline-flex shrink-0 items-center gap-1 font-medium text-muted-foreground hover:text-foreground"
+                    >
+                      <Pencil className="size-3" />
+                      {isEditingValue ? "Close editor" : "Edit value"}
+                    </button>
+                  ) : null}
                 </div>
 
                 {isEditingValue ? (
@@ -982,134 +1042,26 @@ export function RedlinerDocument({
                 </div>
               ) : null}
 
-              {/* All Inspector Actions */}
-              <div className="flex flex-wrap items-center gap-1.5">
-                {activeItem.auditorVerdict === "downgrade" ? (
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    className="tactile-press h-7 rounded-lg border-brand/45 bg-brand/10 px-2.5 text-[11px] font-medium text-brand hover:bg-brand/18"
-                    onClick={() => {
-                      dispatch({
-                        type: "OVERRIDE_AUDITOR_KEEP",
-                        fieldId: activeItem.fieldId,
-                        itemId: activeItem.id,
-                      });
-                      toast.success(`Overrode Auditor: kept ${activeMeta.label}`);
-                    }}
-                  >
-                    Override Auditor
-                  </Button>
-                ) : null}
-
-                <Button
-                  type="button"
-                  size="sm"
-                  variant={activeHasNegation ? "outline" : "default"}
-                  className={`tactile-press h-7 rounded-lg px-2.5 text-[11px] ${
-                    !activeHasNegation
-                      ? "bg-brand text-brand-foreground hover:brightness-110"
-                      : "border-border bg-card"
-                  }`}
-                  onClick={() => {
-                    dispatch({
-                      type: "ACCEPT_AS_DELIVERABLE",
-                      fieldId: activeItem.fieldId,
-                      itemId: activeItem.id,
-                    });
-                    toast.success(`Confirmed ${activeMeta.label}`);
-                  }}
-                >
-                  Confirm
-                </Button>
-
-                <Button
-                  type="button"
-                  size="sm"
-                  variant={activeHasNegation ? "default" : "outline"}
-                  className={`tactile-press h-7 rounded-lg px-2.5 text-[11px] ${
-                    activeHasNegation
-                      ? "bg-[#21766B] text-white hover:brightness-110 dark:bg-[#52BFA9] dark:text-[#111]"
-                      : "border-border bg-card"
-                  }`}
-                  onClick={() => {
-                    dispatch({
-                      type: "CONFIRM_OUT_OF_SCOPE",
-                      fieldId: activeItem.fieldId,
-                      itemId: activeItem.id,
-                    });
-                    toast.success(`Marked ${activeMeta.label} as Out of Scope`);
-                  }}
-                >
-                  Confirm Out of Scope
-                </Button>
-
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  className="tactile-press h-7 rounded-lg border-border bg-card px-2.5 text-[11px]"
-                  onClick={() =>
-                    dispatch({
-                      type: "DOWNGRADE_TO_UNCLEAR",
-                      fieldId: activeItem.fieldId,
-                      itemId: activeItem.id,
-                    })
-                  }
-                >
-                  Downgrade
-                </Button>
-
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  className="tactile-press h-7 rounded-lg border-border bg-card px-2.5 text-[11px]"
-                  onClick={() => {
-                    dispatch({
-                      type: "MARK_FIELD_NA",
-                      fieldId: activeItem.fieldId,
-                    });
-                    toast.success(`Marked ${activeMeta.label} N/A`);
-                  }}
-                >
-                  Mark N/A
-                </Button>
-
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="ghost"
-                  className="tactile-press h-7 gap-1 rounded-lg px-2.5 text-[11px] text-brand hover:bg-brand/10"
-                  onClick={() =>
-                    dispatch({
-                      type: "FOCUS_QUESTION_FOR_ITEM",
-                      fieldId: activeItem.fieldId,
-                      itemId: activeItem.id,
-                    })
-                  }
-                >
-                  <MessageSquarePlus className="size-3" />
-                  Add Question
-                </Button>
-
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="ghost"
-                  className="tactile-press h-7 rounded-lg px-2.5 text-[11px] text-muted-foreground hover:text-destructive"
-                  onClick={() =>
-                    dispatch({
-                      type: "DISMISS_ITEM",
-                      fieldId: activeItem.fieldId,
-                      itemId: activeItem.id,
-                    })
-                  }
-                >
-                  Dismiss Hit
-                </Button>
-              </div>
+              {/* All Inspector Actions (hidden on superseded items) */}
+              {!activeItem.isSuperseded ? (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {inspectorActions
+                    .filter((a) => a.show !== false)
+                    .map((act) => (
+                      <Button
+                        key={act.key}
+                        type="button"
+                        size="sm"
+                        variant={act.variant}
+                        className={act.className}
+                        onClick={act.onClick}
+                      >
+                        {act.icon}
+                        {act.label}
+                      </Button>
+                    ))}
+                </div>
+              ) : null}
             </motion.div>
           ) : null}
         </AnimatePresence>

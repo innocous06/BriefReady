@@ -40,8 +40,9 @@ export const BUILDABLE_DELIVERABLE_FIELDS: readonly FieldId[] = [
   "technical_constraints",
 ];
 
-export function isDeliverableItem(item: VerifiedItem): boolean {
+function isDeliverableItem(item: VerifiedItem): boolean {
   return (
+    !item.isSuperseded &&
     item.status === "confirmed" &&
     !item.isOutOfScope &&
     item.polarity !== "exclude"
@@ -69,6 +70,7 @@ export function getOutOfScopeItems(analysis: BriefAnalysis): VerifiedItem[] {
     if (!audit || audit.status === "na") continue;
     for (const item of audit.items) {
       if (
+        !item.isSuperseded &&
         item.status === "confirmed" &&
         (item.isOutOfScope || item.polarity === "exclude")
       ) {
@@ -77,6 +79,28 @@ export function getOutOfScopeItems(analysis: BriefAnalysis): VerifiedItem[] {
     }
   }
   return items;
+}
+
+const FIELD_STATUS_TAGS: Readonly<Record<string, string>> = {
+  confirmed: "",
+  contradiction: " [CONTRADICTION]",
+  detected_needs_review: " [Detected, needs review]",
+  unclear: " [Unclear]",
+};
+
+function formatItemMeta(
+  item: VerifiedItem,
+  includeMessageTags: boolean,
+  fallbackQuoteLabel = ""
+): string {
+  const msgTag =
+    includeMessageTags && item.sourceMessageId
+      ? ` [${item.sourceMessageId}]`
+      : "";
+  const quotePart = item.evidenceSpan
+    ? ` (Source: "${item.evidenceSpan}")`
+    : fallbackQuoteLabel;
+  return `${msgTag}${quotePart}`;
 }
 
 function formatFieldItemsLines(
@@ -110,32 +134,11 @@ function formatFieldItemsLines(
     return [`- ${bold(meta.label)}: See Explicitly Out of Scope`];
   }
 
-  const lines: string[] = [];
-  for (const item of active) {
-    const msgTag =
-      includeMessageTags && item.sourceMessageId
-        ? ` [${item.sourceMessageId}]`
-        : "";
-    const quotePart = item.evidenceSpan
-      ? ` (Source: "${item.evidenceSpan}")`
-      : " (Manual entry)";
-    if (item.status === "confirmed") {
-      lines.push(`- ${bold(meta.label)}: ${item.value}${msgTag}${quotePart}`);
-    } else if (item.status === "contradiction") {
-      lines.push(
-        `- ${bold(meta.label)} [CONTRADICTION]: ${item.value}${msgTag}${quotePart}`
-      );
-    } else if (item.status === "detected_needs_review") {
-      lines.push(
-        `- ${bold(meta.label)} [Detected, needs review]: ${item.value}${msgTag}${quotePart}`
-      );
-    } else {
-      lines.push(
-        `- ${bold(meta.label)} [Unclear]: ${item.value}${msgTag}${quotePart}`
-      );
-    }
-  }
-  return lines;
+  return active.map((item) => {
+    const tag = FIELD_STATUS_TAGS[item.status] ?? " [Unclear]";
+    const metaSuffix = formatItemMeta(item, includeMessageTags, " (Manual entry)");
+    return `- ${bold(meta.label)}${tag}: ${item.value}${metaSuffix}`;
+  });
 }
 
 export function formatFullBrief(
@@ -168,12 +171,7 @@ export function formatFullBrief(
   } else {
     for (const item of outOfScope) {
       const label = FIELD_META_BY_ID[item.fieldId].label;
-      const msgTag =
-        includeMessageTags && item.sourceMessageId
-          ? ` [${item.sourceMessageId}]`
-          : "";
-      const quote = item.evidenceSpan ? ` (Source: "${item.evidenceSpan}")` : "";
-      lines.push(`- ${label}: ${item.value}${msgTag}${quote}`);
+      lines.push(`- ${label}: ${item.value}${formatItemMeta(item, includeMessageTags)}`);
     }
   }
 
@@ -228,12 +226,7 @@ export function formatDeliverablesChecklist(
     lines.push(format === "markdown" ? `## ${label}` : `${label}:`);
     for (const item of fieldItems) {
       const mark = checkedMap[item.id] ? "x" : " ";
-      const msgTag =
-        includeMessageTags && item.sourceMessageId
-          ? ` [${item.sourceMessageId}]`
-          : "";
-      const quote = item.evidenceSpan ? ` (Source: "${item.evidenceSpan}")` : "";
-      lines.push(`- [${mark}] ${item.value}${msgTag}${quote}`);
+      lines.push(`- [${mark}] ${item.value}${formatItemMeta(item, includeMessageTags)}`);
     }
     lines.push("");
   }

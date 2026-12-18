@@ -11,37 +11,12 @@ export interface ParsedThread {
   speakers: ThreadSpeaker[];
 }
 
-export const SPEC_HEADER_LABELS = new Set<string>([
-  "pages",
-  "scope",
-  "budget",
-  "deadline",
-  "timeline",
-  "goal",
-  "features",
-  "revisions",
-  "hosting",
-  "cms",
-  "note",
-  "notes",
-  "subject",
-  "done",
-  "deliverables",
-  "summary",
-  "context",
-  "design",
-  "support",
-  "content",
-  "tech",
-  "stack",
-  "requirements",
-  "constraints",
-  "example",
-  "ref",
-  "link",
-  "url",
-  "email",
-  "phone",
+const SPEC_HEADER_LABELS = new Set<string>([
+  "pages", "scope", "budget", "deadline", "timeline", "goal", "features",
+  "revisions", "hosting", "cms", "note", "notes", "subject", "done",
+  "deliverables", "summary", "context", "design", "support", "content",
+  "tech", "stack", "requirements", "constraints", "example", "ref",
+  "link", "url", "email", "phone",
 ]);
 
 const COMPOUND_SPEC_WORD_REGEX =
@@ -159,68 +134,34 @@ interface HeaderMatch {
   bodyText: string;
 }
 
+const TIMESTAMPED_TURN_PATTERNS: ReadonlyArray<{
+  re: RegExp;
+  speakerIdx: number;
+  timeIdx: number;
+  bodyIdx: number;
+}> = [
+  { re: WA_BRACKET_RE, speakerIdx: 2, timeIdx: 1, bodyIdx: 3 },
+  { re: WA_DASH_RE, speakerIdx: 2, timeIdx: 1, bodyIdx: 3 },
+  { re: SLACK_BRACKET_TIME_PREFIX_RE, speakerIdx: 2, timeIdx: 1, bodyIdx: 3 },
+  { re: SLACK_SPEAKER_BRACKET_RE, speakerIdx: 1, timeIdx: 2, bodyIdx: 3 },
+  { re: SLACK_SPEAKER_PAREN_RE, speakerIdx: 1, timeIdx: 2, bodyIdx: 3 },
+];
+
 function matchTurnHeader(line: string): HeaderMatch | null {
-  let m = WA_BRACKET_RE.exec(line);
-  if (m && isValidTimestampedSpeaker(m[2])) {
-    const bodyText = m[3] ?? "";
-    const bodyStartRel = line.length - bodyText.length;
-    return {
-      speaker: m[2].trim(),
-      timestamp: m[1].trim(),
-      bodyStartRel,
-      bodyText,
-    };
+  for (const pat of TIMESTAMPED_TURN_PATTERNS) {
+    const match = pat.re.exec(line);
+    if (match && isValidTimestampedSpeaker(match[pat.speakerIdx])) {
+      const bodyText = match[pat.bodyIdx] ?? "";
+      return {
+        speaker: match[pat.speakerIdx].trim(),
+        timestamp: match[pat.timeIdx].trim(),
+        bodyStartRel: line.length - bodyText.length,
+        bodyText,
+      };
+    }
   }
 
-  m = WA_DASH_RE.exec(line);
-  if (m && isValidTimestampedSpeaker(m[2])) {
-    const bodyText = m[3] ?? "";
-    const bodyStartRel = line.length - bodyText.length;
-    return {
-      speaker: m[2].trim(),
-      timestamp: m[1].trim(),
-      bodyStartRel,
-      bodyText,
-    };
-  }
-
-  m = SLACK_BRACKET_TIME_PREFIX_RE.exec(line);
-  if (m && isValidTimestampedSpeaker(m[2])) {
-    const bodyText = m[3] ?? "";
-    const bodyStartRel = line.length - bodyText.length;
-    return {
-      speaker: m[2].trim(),
-      timestamp: m[1].trim(),
-      bodyStartRel,
-      bodyText,
-    };
-  }
-
-  m = SLACK_SPEAKER_BRACKET_RE.exec(line);
-  if (m && isValidTimestampedSpeaker(m[1])) {
-    const bodyText = m[3] ?? "";
-    const bodyStartRel = line.length - bodyText.length;
-    return {
-      speaker: m[1].trim(),
-      timestamp: m[2].trim(),
-      bodyStartRel,
-      bodyText,
-    };
-  }
-
-  m = SLACK_SPEAKER_PAREN_RE.exec(line);
-  if (m && isValidTimestampedSpeaker(m[1])) {
-    const bodyText = m[3] ?? "";
-    const bodyStartRel = line.length - bodyText.length;
-    return {
-      speaker: m[1].trim(),
-      timestamp: m[2].trim(),
-      bodyStartRel,
-      bodyText,
-    };
-  }
-
-  m = SLACK_BARE_TIME_LINE_RE.exec(line);
+  let m = SLACK_BARE_TIME_LINE_RE.exec(line);
   if (m && isValidTimestampedSpeaker(m[1]) && !isSpecLabel(m[1])) {
     return {
       speaker: m[1].trim(),
@@ -233,7 +174,7 @@ function matchTurnHeader(line: string): HeaderMatch | null {
   m = EMAIL_ON_WROTE_COMMA_RE.exec(line) ?? EMAIL_ON_WROTE_AT_RE.exec(line);
   if (m && isValidTimestampedSpeaker(m[2])) {
     return {
-      speaker: m[2].trim().replace(/^.*<([^>]+)>$/, "$1").trim() || m[2].trim(),
+      speaker: m[2].trim(),
       timestamp: m[1].trim(),
       bodyStartRel: line.length,
       bodyText: "",

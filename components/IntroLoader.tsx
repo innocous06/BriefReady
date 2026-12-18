@@ -14,6 +14,7 @@ export function IntroLoader() {
   const [tickIndex, setTickIndex] = React.useState(0);
   const [exiting, setExiting] = React.useState(false);
   const [unmounted, setUnmounted] = React.useState(false);
+  const exitTimerRef = React.useRef<number | null>(null);
 
   const dismiss = React.useCallback((immediate = false) => {
     try {
@@ -21,15 +22,20 @@ export function IntroLoader() {
     } catch {
       // Ignore storage errors
     }
+    if (exitTimerRef.current !== null) {
+      window.clearTimeout(exitTimerRef.current);
+      exitTimerRef.current = null;
+    }
     if (immediate) {
       document.documentElement.setAttribute("data-intro-done", "1");
       setUnmounted(true);
       return;
     }
     setExiting(true);
-    window.setTimeout(() => {
+    exitTimerRef.current = window.setTimeout(() => {
       document.documentElement.setAttribute("data-intro-done", "1");
       setUnmounted(true);
+      exitTimerRef.current = null;
     }, 280);
   }, []);
 
@@ -69,6 +75,10 @@ export function IntroLoader() {
       window.clearTimeout(t2);
       window.clearTimeout(t3);
       window.clearTimeout(tExit);
+      if (exitTimerRef.current !== null) {
+        window.clearTimeout(exitTimerRef.current);
+        exitTimerRef.current = null;
+      }
       window.removeEventListener("keydown", onKeyDown);
     };
   }, [dismiss]);

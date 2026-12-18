@@ -1,20 +1,15 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { FieldIdSchema } from "@/lib/types/brief";
-import { detectNonProjectInput } from "@/lib/engine/inputQuality";
 import {
   auditConfirmedItemsWithGemini,
   DEFAULT_AUDIT_TIMEOUT_MS,
-  GeminiAnalysisError,
 } from "@/lib/ai/gemini";
 import {
   auditConfirmedItemsWithDecision2,
-  Decision2ApiError,
   DEFAULT_INTERACTIVE_TIMEOUT_MS,
 } from "@/lib/ai/decision2";
-import { checkRateLimit, getClientIp } from "@/lib/ai/rateLimit";
-
-const CUSTOM_KEY_PATTERN = /^\S{10,256}$/;
+import { apiErrorResponse, validateApiRouteRequest } from "@/lib/ai/routeGuard";
 
 const AuditInputItemSchema = z.object({
   id: z.string().min(1).max(160),
@@ -42,89 +37,41 @@ function resolveAuditorBackend(request: Request): AuditorBackend | "invalid" {
     ?.trim()
     .toLowerCase();
   if (headerBackend) {
-    if (headerBackend === "decision2" || headerBackend === "flash-lite") {
-      return headerBackend;
-    }
-    return "invalid";
+    return headerBackend === "decision2" || headerBackend === "flash-lite"
+      ? headerBackend
+      : "invalid";
   }
-
   const envBackend = process.env.AUDITOR_BACKEND?.trim().toLowerCase();
-  if (envBackend === "flash-lite" || envBackend === "decision2") {
-    return envBackend;
-  }
-
-  return "decision2";
+  return envBackend === "flash-lite" ? "flash-lite" : "decision2";
 }
 
 export async function POST(request: Request) {
-  const ip = getClientIp(request.headers);
-  const rate = checkRateLimit(ip);
-  if (!rate.allowed) {
-    return NextResponse.json(
-      { error: "rate_limited", fallbackRecommended: true },
-      { status: 429 }
-    );
+  let backend: AuditorBackend = "decision2";
+  const checked = await validateApiRouteRequest({
+    request,
+    schema: AuditRequestSchema,
+    preJsonCheck: (req) => {
+      const resolved = resolveAuditorBackend(req);
+      if (resolved === "invalid") {
+        return NextResponse.json(
+          {
+            error: "invalid_request",
+            details:
+              "Invalid x-auditor-backend header (use flash-lite or decision2)",
+            fallbackRecommended: false,
+          },
+          { status: 400 }
+        );
+      }
+      backend = resolved;
+      return null;
+    },
+  });
+  if (!checked.ok) {
+    return checked.response;
   }
 
-  const backend = resolveAuditorBackend(request);
-  if (backend === "invalid") {
-    return NextResponse.json(
-      {
-        error: "invalid_request",
-        details: "Invalid x-auditor-backend header (use flash-lite or decision2)",
-        fallbackRecommended: false,
-      },
-      { status: 400 }
-    );
-  }
-
-  let body: unknown;
-  try {
-    body = await request.json();
-  } catch {
-    return NextResponse.json(
-      { error: "invalid_json", fallbackRecommended: false },
-      { status: 400 }
-    );
-  }
-
-  const parsed = AuditRequestSchema.safeParse(body);
-  if (!parsed.success) {
-    return NextResponse.json(
-      {
-        error: "invalid_request",
-        details: parsed.error.issues[0]?.message ?? "Invalid audit payload",
-        fallbackRecommended: false,
-      },
-      { status: 400 }
-    );
-  }
-
-  const inputQuality = detectNonProjectInput(parsed.data.maskedText);
-  if (inputQuality.rejected) {
-    return NextResponse.json(
-      {
-        error: "invalid_request",
-        details: inputQuality.reason ?? "Non-project input rejected",
-        fallbackRecommended: false,
-      },
-      { status: 400 }
-    );
-  }
-
-  const rawCustomKey = request.headers.get("x-gemini-api-key")?.trim();
-  if (rawCustomKey && !CUSTOM_KEY_PATTERN.test(rawCustomKey)) {
-    return NextResponse.json(
-      {
-        error: "invalid_request",
-        details: "Invalid custom Gemini API key format",
-        fallbackRecommended: false,
-      },
-      { status: 400 }
-    );
-  }
-
-  if (parsed.data.items.length === 0) {
+  if (checked.data.items.length === 0) {
     return NextResponse.json(
       { verdicts: [], source: backend === "decision2" ? "decision2" : "hybrid" },
       { status: 200 }
@@ -134,24 +81,23 @@ export async function POST(request: Request) {
   try {
     if (backend === "decision2") {
       const result = await auditConfirmedItemsWithDecision2(
-        parsed.data.maskedText,
-        parsed.data.items,
-        rawCustomKey || undefined,
+        checked.data.maskedText,
+        checked.data.items,
+        checked.customApiKey,
         { timeoutMs: DEFAULT_INTERACTIVE_TIMEOUT_MS, maxAttempts: 1 }
       );
-      const publicVerdicts = result.verdicts.map((v) => ({
-        itemId: v.itemId,
-        verdict: v.verdict,
-        reason: v.reason,
-        ...(v.assumptionTag ? { assumptionTag: v.assumptionTag } : {}),
-        ...(v.suggestedQuestion
-          ? { suggestedQuestion: v.suggestedQuestion }
-          : {}),
-        auditorConfidence: v.auditorConfidence,
-      }));
       return NextResponse.json(
         {
-          verdicts: publicVerdicts,
+          verdicts: result.verdicts.map((v) => ({
+            itemId: v.itemId,
+            verdict: v.verdict,
+            reason: v.reason,
+            ...(v.assumptionTag ? { assumptionTag: v.assumptionTag } : {}),
+            ...(v.suggestedQuestion
+              ? { suggestedQuestion: v.suggestedQuestion }
+              : {}),
+            auditorConfidence: v.auditorConfidence,
+          })),
           source: result.source,
           latencyMs: Math.round(result.latencyMs),
           totalInputTokens: result.totalInputTokens,
@@ -161,22 +107,13 @@ export async function POST(request: Request) {
     }
 
     const verdicts = await auditConfirmedItemsWithGemini(
-      parsed.data.maskedText,
-      parsed.data.items,
-      rawCustomKey || undefined,
+      checked.data.maskedText,
+      checked.data.items,
+      checked.customApiKey,
       DEFAULT_AUDIT_TIMEOUT_MS
     );
     return NextResponse.json({ verdicts, source: "hybrid" }, { status: 200 });
   } catch (err) {
-    if (err instanceof Decision2ApiError || err instanceof GeminiAnalysisError) {
-      return NextResponse.json(
-        { error: err.code, fallbackRecommended: true },
-        { status: err.statusCode }
-      );
-    }
-    return NextResponse.json(
-      { error: "ai_unavailable", fallbackRecommended: true },
-      { status: 503 }
-    );
+    return apiErrorResponse(err);
   }
 }

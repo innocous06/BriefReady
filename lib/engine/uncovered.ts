@@ -4,7 +4,7 @@ import {
   type FieldId,
   type UncoveredSentence,
 } from "@/lib/types/brief";
-import type { TextRange } from "@/lib/engine/verifier";
+import { isSentencePeriodAt, type TextRange } from "@/lib/engine/verifier";
 
 const PURE_GREETING_PREFIX =
   /^(?:hi|hello|hey|dear|good\s+(?:morning|afternoon|evening))\b/i;
@@ -30,7 +30,7 @@ export function collectVerifiedOriginalRanges(
     const audit = fields[fieldId];
     if (!audit || audit.status === "na") continue;
     for (const item of audit.items) {
-      if (item.status === "na") continue;
+      if (item.isSuperseded || item.status === "na") continue;
       if (item.origEnd > item.origStart) {
         ranges.push({ start: item.origStart, end: item.origEnd });
       }
@@ -54,7 +54,7 @@ function iterRawSentences(text: string): Array<{ raw: string; index: number }> {
     const isTerminalPunct =
       ch === "!" ||
       ch === "?" ||
-      (ch === "." && (i + 1 === text.length || /\s/.test(text[i + 1])));
+      (ch === "." && isSentencePeriodAt(text, i));
     if (isTerminalPunct) {
       results.push({ raw: text.slice(start, i + 1), index: start });
       start = i + 1;

@@ -2,14 +2,9 @@
 
 import * as React from "react";
 import {
-  Check,
   CheckCheck,
-  Copy,
-  FileJson,
   Link2,
   Plus,
-  Printer,
-  RotateCcw,
 } from "lucide-react";
 import { toast } from "sonner";
 import type { BriefAnalysis, FieldAudit, FieldId } from "@/lib/types/brief";
@@ -26,10 +21,8 @@ import {
   getDeliverableItems,
   getOutOfScopeItems,
   type EmailDraftOptions,
-  type ExportFormat,
   type QuestionScope,
 } from "@/lib/engine/exportFormat";
-import { copyTextWithFallback } from "@/lib/engine/clipboard";
 import { getPrimaryCallout } from "@/lib/engine/flagCallouts";
 import { detectGapChips } from "@/lib/engine/gapChips";
 import {
@@ -37,10 +30,16 @@ import {
   type WorkspaceAction,
 } from "@/lib/engine/reducer";
 import {
-  OUT_OF_SCOPE_DISPLAY,
+  getItemDisplay,
   PRIORITY_LABELS,
   STATUS_DISPLAY,
 } from "@/components/statusStyles";
+import {
+  CopyExportPair,
+  ItemMetaBadges,
+  triggerJsonDownload,
+  useCopyFeedback,
+} from "@/components/uiHelpers";
 import { StatusTag } from "@/components/StatusTag";
 import { Button } from "@/components/ui/button";
 
@@ -51,115 +50,6 @@ const FLAGGED_SEVERITY: Record<string, number> = {
   unclear: 2,
   detected_needs_review: 1,
 };
-
-export function triggerJsonDownload(filename: string, content: string): void {
-  const blob = new Blob([content], { type: "application/json;charset=utf-8" });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = filename;
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
-  URL.revokeObjectURL(url);
-}
-
-function useCopyFeedback() {
-  const [copiedKey, setCopiedKey] = React.useState<string | null>(null);
-
-  const copy = React.useCallback(
-    async (key: string, text: string, fallbackTitle: string) => {
-      const ok = await copyTextWithFallback(text, fallbackTitle);
-      if (ok) {
-        setCopiedKey(key);
-        toast.success("Copied to clipboard");
-        setTimeout(() => {
-          setCopiedKey((current) => (current === key ? null : current));
-        }, 1800);
-      }
-    },
-    []
-  );
-
-  return { copiedKey, copy };
-}
-
-function CopyPair({
-  idPrefix,
-  onCopy,
-  onExportJson,
-  copiedKey,
-}: {
-  idPrefix: string;
-  onCopy: (key: string, format: ExportFormat) => void;
-  onExportJson?: () => void;
-  copiedKey: string | null;
-}) {
-  return (
-    <div className="no-print flex flex-wrap items-center gap-1.5">
-      <Button
-        type="button"
-        variant="outline"
-        size="sm"
-        className="tactile-press h-7 gap-1 rounded-full border-border bg-card px-2.5 text-[11px] font-medium shadow-none hover:bg-secondary"
-        onClick={() => onCopy(`${idPrefix}_plain`, "plain")}
-      >
-        {copiedKey === `${idPrefix}_plain` ? (
-          <>
-            <Check className="size-3 text-[#2B7A58] dark:text-[#59C39F]" />
-            Copied!
-          </>
-        ) : (
-          <>
-            <Copy className="size-3 text-muted-foreground" />
-            Copy Plain Text
-          </>
-        )}
-      </Button>
-      <Button
-        type="button"
-        variant="outline"
-        size="sm"
-        className="tactile-press h-7 gap-1 rounded-full border-border bg-card px-2.5 text-[11px] font-medium shadow-none hover:bg-secondary"
-        onClick={() => onCopy(`${idPrefix}_md`, "markdown")}
-      >
-        {copiedKey === `${idPrefix}_md` ? (
-          <>
-            <Check className="size-3 text-[#2B7A58] dark:text-[#59C39F]" />
-            Copied!
-          </>
-        ) : (
-          <>
-            <Copy className="size-3 text-muted-foreground" />
-            Copy Markdown
-          </>
-        )}
-      </Button>
-      {onExportJson ? (
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          className="tactile-press h-7 gap-1 rounded-full border-border bg-card px-2.5 text-[11px] font-medium shadow-none hover:bg-secondary"
-          onClick={onExportJson}
-        >
-          <FileJson className="size-3 text-muted-foreground" />
-          .json
-        </Button>
-      ) : null}
-      <Button
-        type="button"
-        variant="outline"
-        size="sm"
-        className="tactile-press h-7 gap-1 rounded-full border-border bg-card px-2.5 text-[11px] font-medium shadow-none hover:bg-secondary"
-        onClick={() => window.print()}
-      >
-        <Printer className="size-3 text-muted-foreground" />
-        Print / PDF
-      </Button>
-    </div>
-  );
-}
 
 function matchesStatusFilter(
   status: FieldAudit["status"],
@@ -285,21 +175,11 @@ function FieldAuditRow({
               (a, b) => Number(Boolean(a.isSuperseded)) - Number(Boolean(b.isSuperseded))
             )
             .map((item) => {
-              const isConfirmedOut =
-                item.status === "confirmed" &&
-                (item.isOutOfScope || item.polarity === "exclude");
-              const itemDisplay = isConfirmedOut
-                ? OUT_OF_SCOPE_DISPLAY
-                : STATUS_DISPLAY[item.status];
-              const isManual = item.flags.includes("manual_user_promotion") ||
+              const itemDisplay = getItemDisplay(item);
+              const isManual =
+                item.flags.includes("manual_user_promotion") ||
                 item.flags.includes("manual_user_entry");
               const callout = getPrimaryCallout(item);
-              const roleText =
-                item.sourceRole === "client"
-                  ? "Client"
-                  : item.sourceRole === "freelancer"
-                    ? "Freelancer"
-                    : "Unknown";
 
               return (
                 <div
@@ -332,62 +212,16 @@ function FieldAuditRow({
                           : "text-foreground"
                       }`}
                     />
-                    {item.sourceMessageId ? (
-                      <span
-                        className={`inline-flex items-center rounded-full border px-2 py-0.5 font-mono text-[10px] font-medium ${
-                          item.sourceRole === "freelancer"
-                            ? "border-[#9E6118]/35 bg-[#F4E9D8] text-[#8F5512] dark:border-[#E0A055]/35 dark:bg-[#E0A055]/18 dark:text-[#E0A055]"
-                            : "border-border bg-secondary/75 text-muted-foreground"
-                        }`}
-                      >
-                        {/^T\d+$/.test(item.sourceMessageId)
-                          ? `${item.sourceMessageId} - ${item.sourceSpeaker ?? "Speaker"} (${roleText})`
-                          : item.sourceMessageId}
-                      </span>
-                    ) : null}
-                    {item.isSuperseded ? (
-                      <span className="inline-flex items-center rounded-full border border-border bg-secondary px-2 py-0.5 font-mono text-[10px] font-medium text-muted-foreground">
-                        Superseded
-                        {item.supersededByMessageId
-                          ? ` by ${item.supersededByMessageId}`
-                          : ""}
-                      </span>
-                    ) : item.userEdited ? (
-                      <span className="inline-flex items-center gap-1 rounded-full border border-brand/30 bg-brand/10 px-2 py-0.5 font-mono text-[10px] font-medium text-brand">
-                        Edited by you
-                      </span>
-                    ) : item.auditorVerdict === "downgrade" ? (
-                      <span className="inline-flex items-center gap-1 rounded-full border border-[#9E6118]/35 bg-[#F4E9D8] px-2 py-0.5 font-mono text-[10px] font-medium text-[#8F5512] dark:border-[#E0A055]/35 dark:bg-[#E0A055]/18 dark:text-[#E0A055]">
-                        Auditor downgraded (Pass 1 Confirmed -&gt; Unclear
-                        {typeof item.auditorConfidence === "number"
-                          ? ` | ${Math.round(item.auditorConfidence * 100)}% conf`
-                          : ""}
-                        )
-                      </span>
-                    ) : item.status === "confirmed" &&
-                      item.auditorVerdict === "keep" ? (
-                      <span className="inline-flex items-center gap-1 rounded-full border border-[#2B7A58]/30 bg-[#2B7A58]/10 px-2 py-0.5 font-mono text-[10px] font-medium text-[#2B7A58] dark:border-[#59C39F]/35 dark:bg-[#59C39F]/16 dark:text-[#59C39F]">
-                        Audit verified
-                      </span>
-                    ) : null}
-                    {!item.isSuperseded &&
-                    item.userEdited &&
-                    item.originalValue ? (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          dispatch({
-                            type: "RESTORE_ITEM_VALUE",
-                            fieldId: meta.id,
-                            itemId: item.id,
-                          })
-                        }
-                        className="no-print inline-flex items-center gap-1 text-[11px] font-medium text-muted-foreground hover:text-foreground"
-                      >
-                        <RotateCcw className="size-3" />
-                        Restore
-                      </button>
-                    ) : null}
+                    <ItemMetaBadges
+                      item={item}
+                      onRestore={() =>
+                        dispatch({
+                          type: "RESTORE_ITEM_VALUE",
+                          fieldId: meta.id,
+                          itemId: item.id,
+                        })
+                      }
+                    />
                     {!item.isSuperseded ? (
                       <StatusTag display={itemDisplay} />
                     ) : null}
@@ -523,7 +357,7 @@ export function BriefAuditToolbar({
           Confirm All Clean Hits ({cleanFallbackCount})
         </Button>
       ) : null}
-      <CopyPair
+      <CopyExportPair
         idPrefix="brief"
         copiedKey={copiedKey}
         onCopy={(key, fmt) =>
@@ -550,6 +384,62 @@ export function BriefAuditToolbar({
   );
 }
 
+interface SummaryLedgerRow {
+  meta: FieldMetadata;
+  itemId: string;
+  displayValue: string;
+}
+
+function SummaryLedgerColumn({
+  heading,
+  emptyLabel,
+  rows,
+  toneClass,
+  quoteValues = false,
+  onJump,
+  onHoverItem,
+}: {
+  heading: string;
+  emptyLabel: string;
+  rows: readonly SummaryLedgerRow[];
+  toneClass: string;
+  quoteValues?: boolean;
+  onJump: (fieldId: FieldId, itemId: string) => void;
+  onHoverItem?: (itemId: string | null) => void;
+}) {
+  return (
+    <div>
+      <div
+        className={`flex items-center justify-between border-b border-border pb-2 font-mono text-[11px] font-semibold tracking-wider uppercase ${toneClass}`}
+      >
+        <span>{heading}</span>
+        <span className="tabular-nums">{String(rows.length).padStart(2, "0")}</span>
+      </div>
+      {rows.length === 0 ? (
+        <p className="py-3 text-xs text-muted-foreground">{emptyLabel}</p>
+      ) : (
+        <div className="divide-y divide-border/70 text-[13px]">
+          {rows.map(({ meta, itemId, displayValue }) => (
+            <button
+              key={meta.id}
+              type="button"
+              onClick={() => onJump(meta.id, itemId)}
+              onMouseEnter={() => onHoverItem?.(itemId)}
+              onMouseLeave={() => onHoverItem?.(null)}
+              className="flex w-full cursor-pointer items-center justify-between gap-3 py-2.5 text-left transition-colors hover:bg-card/60"
+            >
+              <span className="truncate text-foreground">{meta.label}</span>
+              <span className={`max-w-48 truncate font-mono text-xs ${toneClass}`}>
+                {quoteValues ? `"${displayValue}"` : displayValue}
+              </span>
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function BriefAuditTab({
   analysis,
   statusFilter = "all",
@@ -558,7 +448,6 @@ export function BriefAuditTab({
   dispatch,
   onJumpToItem,
   onHoverItem,
-  showToolbar = true,
 }: {
   analysis: BriefAnalysis;
   statusFilter?: BriefStatusFilter;
@@ -567,7 +456,6 @@ export function BriefAuditTab({
   dispatch: React.Dispatch<WorkspaceAction>;
   onJumpToItem: (itemId: string) => void;
   onHoverItem?: (itemId: string | null) => void;
-  showToolbar?: boolean;
 }) {
   const [pulsedFieldId, setPulsedFieldId] = React.useState<FieldId | null>(null);
 
@@ -600,16 +488,13 @@ export function BriefAuditTab({
 
   // Bug 1 fix: include mixed-status fields in CONFIRMED AND pick first flagged item for UNCLEAR
   const confirmedSummaryRows = React.useMemo(() => {
-    const rows: Array<{
-      meta: FieldMetadata;
-      itemId: string;
-      displayValue: string;
-    }> = [];
+    const rows: SummaryLedgerRow[] = [];
     for (const meta of BRIEF_SCHEMA) {
       const audit = analysis.fields[meta.id];
       if (!audit || audit.status === "na") continue;
       const confirmedItems = audit.items.filter(
         (i) =>
+          !i.isSuperseded &&
           i.status === "confirmed" &&
           !i.isOutOfScope &&
           i.polarity !== "exclude"
@@ -629,20 +514,17 @@ export function BriefAuditTab({
   }, [analysis.fields]);
 
   const unclearSummaryRows = React.useMemo(() => {
-    const rows: Array<{
-      meta: FieldMetadata;
-      itemId: string;
-      displayValue: string;
-    }> = [];
+    const rows: SummaryLedgerRow[] = [];
     for (const meta of BRIEF_SCHEMA) {
       const audit = analysis.fields[meta.id];
       if (!audit || audit.status === "na") continue;
       const flaggedItems = audit.items
         .filter(
           (i) =>
-            i.status === "contradiction" ||
-            i.status === "unclear" ||
-            i.status === "detected_needs_review"
+            !i.isSuperseded &&
+            (i.status === "contradiction" ||
+              i.status === "unclear" ||
+              i.status === "detected_needs_review")
         )
         .sort(
           (a, b) =>
@@ -680,69 +562,23 @@ export function BriefAuditTab({
     <div className="flex flex-col gap-7">
       {/* Top 2-Column Editorial Summary Ledger */}
       <div className="grid grid-cols-1 gap-8 md:grid-cols-2">
-        <div>
-          <div className="flex items-center justify-between border-b border-border pb-2 font-mono text-[11px] font-semibold tracking-wider text-[#2B7A58] uppercase dark:text-[#59C39F]">
-            <span>Confirmed</span>
-            <span className="tabular-nums">
-              {String(confirmedSummaryRows.length).padStart(2, "0")}
-            </span>
-          </div>
-          {confirmedSummaryRows.length === 0 ? (
-            <p className="py-3 text-xs text-muted-foreground">
-              No confirmed fields yet
-            </p>
-          ) : (
-            <div className="divide-y divide-border/70 text-[13px]">
-              {confirmedSummaryRows.map(({ meta, itemId, displayValue }) => (
-                <button
-                  key={meta.id}
-                  type="button"
-                  onClick={() => handleSummaryJump(meta.id, itemId)}
-                  onMouseEnter={() => onHoverItem?.(itemId)}
-                  onMouseLeave={() => onHoverItem?.(null)}
-                  className="flex w-full cursor-pointer items-center justify-between gap-3 py-2.5 text-left transition-colors hover:bg-card/60"
-                >
-                  <span className="truncate text-foreground">{meta.label}</span>
-                  <span className="max-w-48 truncate font-mono text-xs text-[#2B7A58] dark:text-[#59C39F]">
-                    {displayValue}
-                  </span>
-                </button>
-              ))}
-            </div>
-          )}
-        </div>
-
-        <div>
-          <div className="flex items-center justify-between border-b border-border pb-2 font-mono text-[11px] font-semibold tracking-wider text-[#9E6118] uppercase dark:text-[#E0A055]">
-            <span>Unclear</span>
-            <span className="tabular-nums">
-              {String(unclearSummaryRows.length).padStart(2, "0")}
-            </span>
-          </div>
-          {unclearSummaryRows.length === 0 ? (
-            <p className="py-3 text-xs text-muted-foreground">
-              Zero flagged ambiguities
-            </p>
-          ) : (
-            <div className="divide-y divide-border/70 text-[13px]">
-              {unclearSummaryRows.map(({ meta, itemId, displayValue }) => (
-                <button
-                  key={meta.id}
-                  type="button"
-                  onClick={() => handleSummaryJump(meta.id, itemId)}
-                  onMouseEnter={() => onHoverItem?.(itemId)}
-                  onMouseLeave={() => onHoverItem?.(null)}
-                  className="flex w-full cursor-pointer items-center justify-between gap-3 py-2.5 text-left transition-colors hover:bg-card/60"
-                >
-                  <span className="truncate text-foreground">{meta.label}</span>
-                  <span className="max-w-48 truncate font-mono text-xs text-[#9E6118] dark:text-[#E0A055]">
-                    &quot;{displayValue}&quot;
-                  </span>
-                </button>
-              ))}
-            </div>
-          )}
-        </div>
+        <SummaryLedgerColumn
+          heading="Confirmed"
+          emptyLabel="No confirmed fields yet"
+          rows={confirmedSummaryRows}
+          toneClass="text-[#2B7A58] dark:text-[#59C39F]"
+          onJump={handleSummaryJump}
+          onHoverItem={onHoverItem}
+        />
+        <SummaryLedgerColumn
+          heading="Unclear"
+          emptyLabel="Zero flagged ambiguities"
+          rows={unclearSummaryRows}
+          toneClass="text-[#9E6118] dark:text-[#E0A055]"
+          quoteValues
+          onJump={handleSummaryJump}
+          onHoverItem={onHoverItem}
+        />
       </div>
 
       {/* Filter Indicator Pill when active */}
@@ -834,23 +670,10 @@ export function BriefAuditTab({
         </section>
       ) : null}
 
-      {showToolbar ? (
-        <div className="flex flex-wrap items-center justify-between gap-3 border-y border-border/80 py-3">
-          <p className="text-xs text-muted-foreground">
-            Only confirmed items enter the final brief. Missing fields stay
-            marked To be confirmed.
-          </p>
-          <BriefAuditToolbar
-            analysis={analysis}
-            dispatch={dispatch}
-          />
-        </div>
-      ) : (
-        <p className="text-xs text-muted-foreground">
-          Only confirmed items enter the final brief. Missing fields stay marked
-          To be confirmed.
-        </p>
-      )}
+      <p className="text-xs text-muted-foreground">
+        Only confirmed items enter the final brief. Missing fields stay marked
+        To be confirmed.
+      </p>
 
       {/* Group A: Scope & Deliverables */}
       {scopeFields.length > 0 ? (
@@ -953,7 +776,7 @@ export function DeliverablesToolbar({
   const { copiedKey, copy } = useCopyFeedback();
 
   return (
-    <CopyPair
+    <CopyExportPair
       idPrefix="checklist"
       copiedKey={copiedKey}
       onCopy={(key, fmt) =>
@@ -980,32 +803,22 @@ export function DeliverablesChecklistTab({
   dispatch,
   onJumpToItem,
   onHoverItem,
-  showToolbar = true,
 }: {
   analysis: BriefAnalysis;
   checklistChecked: Record<string, boolean>;
   dispatch: React.Dispatch<WorkspaceAction>;
   onJumpToItem: (itemId: string) => void;
   onHoverItem?: (itemId: string | null) => void;
-  showToolbar?: boolean;
 }) {
   const deliverables = getDeliverableItems(analysis);
   const doneCount = deliverables.filter((d) => checklistChecked[d.id]).length;
 
   return (
     <div className="flex flex-col gap-5">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="text-xs text-muted-foreground">
-          Built strictly from confirmed non-excluded items in Pages, Features,
-          Design References, and Technical Constraints.
-        </p>
-        {showToolbar ? (
-          <DeliverablesToolbar
-            analysis={analysis}
-            checklistChecked={checklistChecked}
-          />
-        ) : null}
-      </div>
+      <p className="text-xs text-muted-foreground">
+        Built strictly from confirmed non-excluded items in Pages, Features,
+        Design References, and Technical Constraints.
+      </p>
 
       {deliverables.length > 0 ? (
         <div className="flex items-center gap-3">

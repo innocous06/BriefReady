@@ -789,8 +789,10 @@ export function WorkspaceApp() {
     if (!state.analysis) return [];
     const list: VerifiedItem[] = [];
     for (const fId of FIELD_IDS) {
-      const items = state.analysis.fields[fId]?.items ?? [];
-      for (const item of items) {
+      const audit = state.analysis.fields[fId];
+      if (!audit || audit.status === "na") continue;
+      for (const item of audit.items) {
+        if (item.isSuperseded || item.status === "na") continue;
         if (item.auditorVerdict === "downgrade") {
           list.push(item);
         }
@@ -964,16 +966,29 @@ export function WorkspaceApp() {
             ) : null}
 
             {state.analysis.mode === "fallback" ? (
-              !forceFallback ? (
-                <div
-                  role="status"
-                  className="no-print flex flex-col gap-2.5 rounded-2xl border border-[#9E6118]/30 bg-card/90 px-4 py-3 text-xs text-foreground shadow-2xs sm:flex-row sm:items-center sm:justify-between dark:border-[#E0A055]/30"
-                >
-                  <div className="flex items-start gap-2.5">
-                    <span
-                      aria-hidden="true"
-                      className="mt-1.5 size-1.5 shrink-0 rounded-full bg-[#9E6118] dark:bg-[#E0A055]"
-                    />
+              <div
+                role="status"
+                className={`no-print flex flex-col gap-2.5 rounded-2xl border bg-card/90 px-4 text-xs text-foreground shadow-2xs sm:flex-row sm:items-center sm:justify-between ${
+                  forceFallback
+                    ? "border-border py-2.5"
+                    : "border-[#9E6118]/30 py-3 dark:border-[#E0A055]/30"
+                }`}
+              >
+                <div className={forceFallback ? "flex items-center gap-2" : "flex items-start gap-2.5"}>
+                  <span
+                    aria-hidden="true"
+                    className={`size-1.5 shrink-0 rounded-full ${
+                      forceFallback
+                        ? "bg-muted-foreground"
+                        : "mt-1.5 bg-[#9E6118] dark:bg-[#E0A055]"
+                    }`}
+                  />
+                  {forceFallback ? (
+                    <span>
+                      Manual Fallback Mode active - 100% local processing with
+                      zero network calls
+                    </span>
+                  ) : (
                     <div className="flex flex-col gap-0.5">
                       <span className="font-medium">
                         Automatic Fallback Mode -{" "}
@@ -985,97 +1000,57 @@ export function WorkspaceApp() {
                         off.
                       </span>
                     </div>
-                  </div>
-                  <div className="flex shrink-0 flex-wrap items-center gap-2">
-                    {cleanFallbackCount > 0 ? (
-                      <Button
-                        type="button"
-                        size="sm"
-                        disabled={isLoading}
-                        onClick={() => {
-                          dispatch({ type: "CONFIRM_ALL_CLEAN_FALLBACK" });
-                          toast.success(
-                            `Confirmed ${cleanFallbackCount} clean hits`
-                          );
-                        }}
-                        className="tactile-press h-7 shrink-0 gap-1.5 rounded-full bg-brand px-3.5 text-xs font-medium text-brand-foreground hover:brightness-110"
-                      >
-                        <CheckCheck className="size-3.5" />
-                        Confirm All Clean Hits ({cleanFallbackCount})
-                      </Button>
-                    ) : null}
+                  )}
+                </div>
+                <div className="flex shrink-0 flex-wrap items-center gap-2">
+                  {cleanFallbackCount > 0 ? (
                     <Button
                       type="button"
                       size="sm"
-                      variant="outline"
                       disabled={isLoading}
-                      onClick={() =>
-                        void runAnalysis(
-                          state.analysis!.originalText,
-                          false,
-                          undefined,
-                          undefined,
-                          getSpeakerRoleOverrides()
-                        )
-                      }
-                      className="tactile-press h-7 shrink-0 gap-1.5 rounded-full border-border bg-card px-3 text-xs shadow-none hover:bg-secondary"
+                      onClick={() => {
+                        dispatch({ type: "CONFIRM_ALL_CLEAN_FALLBACK" });
+                        toast.success(
+                          `Confirmed ${cleanFallbackCount} clean hits`
+                        );
+                      }}
+                      className="tactile-press h-7 shrink-0 gap-1.5 rounded-full bg-brand px-3.5 text-xs font-medium text-brand-foreground hover:brightness-110"
                     >
-                      <RefreshCw
-                        className={`size-3 ${isLoading ? "animate-spin" : ""}`}
-                      />
-                      {isLoading ? "Retrying..." : "Retry with AI"}
+                      <CheckCheck className="size-3.5" />
+                      Confirm All Clean Hits ({cleanFallbackCount})
                     </Button>
-                  </div>
-                </div>
-              ) : (
-                <div
-                  role="status"
-                  className="no-print flex flex-col gap-2.5 rounded-2xl border border-border bg-card/90 px-4 py-2.5 text-xs text-foreground shadow-2xs sm:flex-row sm:items-center sm:justify-between"
-                >
-                  <div className="flex items-center gap-2">
-                    <span
-                      aria-hidden="true"
-                      className="size-1.5 shrink-0 rounded-full bg-muted-foreground"
+                  ) : null}
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={isLoading}
+                    onClick={() =>
+                      forceFallback
+                        ? handleToggleFallback(false)
+                        : void runAnalysis(
+                            state.analysis!.originalText,
+                            false,
+                            undefined,
+                            undefined,
+                            getSpeakerRoleOverrides()
+                          )
+                    }
+                    className="tactile-press h-7 shrink-0 gap-1.5 rounded-full border-border bg-card px-3 text-xs shadow-none hover:bg-secondary"
+                  >
+                    <RefreshCw
+                      className={`size-3 ${isLoading ? "animate-spin" : ""}`}
                     />
-                    <span>
-                      Manual Fallback Mode active - 100% local processing with
-                      zero network calls
-                    </span>
-                  </div>
-                  <div className="flex shrink-0 flex-wrap items-center gap-2">
-                    {cleanFallbackCount > 0 ? (
-                      <Button
-                        type="button"
-                        size="sm"
-                        disabled={isLoading}
-                        onClick={() => {
-                          dispatch({ type: "CONFIRM_ALL_CLEAN_FALLBACK" });
-                          toast.success(
-                            `Confirmed ${cleanFallbackCount} clean hits`
-                          );
-                        }}
-                        className="tactile-press h-7 shrink-0 gap-1.5 rounded-full bg-brand px-3.5 text-xs font-medium text-brand-foreground hover:brightness-110"
-                      >
-                        <CheckCheck className="size-3.5" />
-                        Confirm All Clean Hits ({cleanFallbackCount})
-                      </Button>
-                    ) : null}
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      disabled={isLoading}
-                      onClick={() => handleToggleFallback(false)}
-                      className="tactile-press h-7 shrink-0 gap-1.5 rounded-full border-border bg-card px-3 text-xs shadow-none hover:bg-secondary"
-                    >
-                      <RefreshCw
-                        className={`size-3 ${isLoading ? "animate-spin" : ""}`}
-                      />
-                      {isLoading ? "Switching..." : "Switch to Hybrid AI"}
-                    </Button>
-                  </div>
+                    {forceFallback
+                      ? isLoading
+                        ? "Switching..."
+                        : "Switch to Hybrid AI"
+                      : isLoading
+                        ? "Retrying..."
+                        : "Retry with AI"}
+                  </Button>
                 </div>
-              )
+              </div>
             ) : null}
 
             {/* Responsive Wide-Desktop 2-Column Dock (>= 1280px) / Single-Column Flow (< 1280px) */}
@@ -1117,39 +1092,47 @@ export function WorkspaceApp() {
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2 font-mono text-xs tabular-nums">
-                      <button
-                        type="button"
-                        onClick={() => handleFilterClick("confirmed")}
-                        className={`no-print-style cursor-pointer rounded-full px-2.5 py-0.5 transition-colors ${
-                          statusFilter === "confirmed"
-                            ? "bg-[#2B7A58]/14 text-[#2B7A58] ring-1 ring-[#2B7A58]/40 dark:bg-[#59C39F]/18 dark:text-[#59C39F]"
-                            : "text-[#2B7A58] hover:bg-[#2B7A58]/8 dark:text-[#59C39F] dark:hover:bg-[#59C39F]/12"
-                        }`}
-                      >
-                        {statusSummary.confirmed} Confirmed
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleFilterClick("unclear")}
-                        className={`no-print-style cursor-pointer rounded-full px-2.5 py-0.5 transition-colors ${
-                          statusFilter === "unclear"
-                            ? "bg-[#9E6118]/14 text-[#9E6118] ring-1 ring-[#9E6118]/40 dark:bg-[#E0A055]/18 dark:text-[#E0A055]"
-                            : "text-[#9E6118] hover:bg-[#9E6118]/8 dark:text-[#E0A055] dark:hover:bg-[#E0A055]/12"
-                        }`}
-                      >
-                        {statusSummary.unclear} Unclear
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleFilterClick("missing")}
-                        className={`no-print-style cursor-pointer rounded-full px-2.5 py-0.5 transition-colors ${
-                          statusFilter === "missing"
-                            ? "bg-[#A84B4B]/14 text-[#A84B4B] ring-1 ring-[#A84B4B]/40 dark:bg-[#DF7C7F]/18 dark:text-[#DF7C7F]"
-                            : "text-[#A84B4B] hover:bg-[#A84B4B]/8 dark:text-[#DF7C7F] dark:hover:bg-[#DF7C7F]/12"
-                        }`}
-                      >
-                        {statusSummary.missing} Missing
-                      </button>
+                      {(
+                        [
+                          {
+                            id: "confirmed" as const,
+                            label: `${statusSummary.confirmed} Confirmed`,
+                            activeCls:
+                              "bg-[#2B7A58]/14 text-[#2B7A58] ring-1 ring-[#2B7A58]/40 dark:bg-[#59C39F]/18 dark:text-[#59C39F]",
+                            idleCls:
+                              "text-[#2B7A58] hover:bg-[#2B7A58]/8 dark:text-[#59C39F] dark:hover:bg-[#59C39F]/12",
+                          },
+                          {
+                            id: "unclear" as const,
+                            label: `${statusSummary.unclear} Unclear`,
+                            activeCls:
+                              "bg-[#9E6118]/14 text-[#9E6118] ring-1 ring-[#9E6118]/40 dark:bg-[#E0A055]/18 dark:text-[#E0A055]",
+                            idleCls:
+                              "text-[#9E6118] hover:bg-[#9E6118]/8 dark:text-[#E0A055] dark:hover:bg-[#E0A055]/12",
+                          },
+                          {
+                            id: "missing" as const,
+                            label: `${statusSummary.missing} Missing`,
+                            activeCls:
+                              "bg-[#A84B4B]/14 text-[#A84B4B] ring-1 ring-[#A84B4B]/40 dark:bg-[#DF7C7F]/18 dark:text-[#DF7C7F]",
+                            idleCls:
+                              "text-[#A84B4B] hover:bg-[#A84B4B]/8 dark:text-[#DF7C7F] dark:hover:bg-[#DF7C7F]/12",
+                          },
+                        ] as const
+                      ).map((chip) => (
+                        <button
+                          key={chip.id}
+                          type="button"
+                          onClick={() => handleFilterClick(chip.id)}
+                          className={`no-print-style cursor-pointer rounded-full px-2.5 py-0.5 transition-colors ${
+                            statusFilter === chip.id
+                              ? chip.activeCls
+                              : chip.idleCls
+                          }`}
+                        >
+                          {chip.label}
+                        </button>
+                      ))}
                       {statusSummary.na > 0 ? (
                         <span className="px-1 text-muted-foreground">
                           {statusSummary.na} N/A
@@ -1416,14 +1399,12 @@ export function WorkspaceApp() {
                           onJumpToItem={(itemId) =>
                             dispatch({ type: "SET_ACTIVE_ITEM", itemId })
                           }
-                          showToolbar={false}
                         />
                       ) : state.activeTab === "deliverables" ? (
                         <DeliverablesChecklistTab
                           analysis={state.analysis}
                           checklistChecked={state.checklistChecked}
                           dispatch={dispatch}
-                          showToolbar={false}
                           onHoverItem={setHoveredItemId}
                           onJumpToItem={(itemId) =>
                             dispatch({ type: "SET_ACTIVE_ITEM", itemId })
@@ -1438,7 +1419,6 @@ export function WorkspaceApp() {
                           emailOpening={state.emailOpening}
                           emailClosing={state.emailClosing}
                           dispatch={dispatch}
-                          showToolbar={false}
                           onOpenMergeDrawer={() => setMergeDrawerOpen(true)}
                         />
                       )}

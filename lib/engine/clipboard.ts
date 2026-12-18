@@ -5,7 +5,7 @@ export interface ClipboardFallbackDetail {
   text: string;
 }
 
-export function openClipboardFallbackModal(title: string, text: string): void {
+function openClipboardFallbackModal(title: string, text: string): void {
   if (typeof window === "undefined") return;
   window.dispatchEvent(
     new CustomEvent<ClipboardFallbackDetail>(CLIPBOARD_FALLBACK_EVENT, {

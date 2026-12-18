@@ -12,21 +12,9 @@ import {
 } from "@/lib/rules/schema";
 
 const UNUSABLE_QUESTION_VALUES = new Set([
-  "clarify",
-  "clarify.",
-  "more details",
-  "n/a",
-  "na",
-  "needs clarification",
-  "needs review",
-  "none",
-  "please clarify",
-  "please clarify.",
-  "tbc",
-  "tbd",
-  "tbd.",
-  "to be confirmed",
-  "unknown",
+  "clarify", "clarify.", "more details", "n/a", "na", "needs clarification",
+  "needs review", "none", "please clarify", "please clarify.", "tbc", "tbd",
+  "tbd.", "to be confirmed", "unknown",
 ]);
 
 export const POLYSEMOUS_INTERPRETATIONS: Readonly<Record<string, string>> = {
@@ -103,7 +91,7 @@ export function buildDeterministicItemQuestion(
   return meta.defaultQuestion;
 }
 
-export function getAdvisoryContentQuestion(audit: FieldAudit): string | null {
+function getAdvisoryContentQuestion(audit: FieldAudit): string | null {
   if (audit.fieldId !== "content_provider" || audit.status === "na") {
     return null;
   }

@@ -15,7 +15,9 @@ import { normalizeUnicodeText, splitsSurrogate } from "@/lib/engine/verifier";
 import { collectAuditableItems } from "@/lib/engine/auditor";
 import { runAuditorPassClient } from "@/lib/engine/analyzeClient";
 import { FIELD_IDS, type BriefAnalysis, type FieldAudit, type FieldId } from "@/lib/types/brief";
+import { sanitizeApiError } from "@/lib/ai/apiUtils";
 import { resetRateLimiter } from "@/lib/ai/rateLimit";
+import { scanMaskedText } from "@/lib/engine/scanner";
 
 const { mockInteractionsCreate, mockDecisionsCreate } = vi.hoisted(() => ({
   mockInteractionsCreate: vi.fn(),
@@ -697,6 +699,269 @@ describe("BriefReady Exhaustive Invariants, Fuzz & Resilience Suite", () => {
       expect(clientAuditRes.status).toBe("local_fallback");
       expect(elapsed).toBeLessThan(25);
       expect(clientAuditRes.verdicts[0].verdict).toBe("downgrade");
+    }
+  });
+
+  it("7. sanitizeApiError redacts AIza tokens and key query parameters without leaking credentials", async () => {
+    const leakyErr = new Error(
+      "Upstream GET https://generativelanguage.googleapis.com/v1beta/interactions?key=AIzaFakeSecretKey987654321&alt=json failed with Bearer AIzaAnotherLeakToken12345"
+    );
+    const cleaned = sanitizeApiError(leakyErr);
+    expect(cleaned).toContain("[REDACTED_KEY]");
+    expect(cleaned).not.toContain("AIza");
+    expect(cleaned).not.toContain("987654321");
+    expect(cleaned).not.toContain("AnotherLeakToken");
+
+    const customParamCleaned = sanitizeApiError(
+      new Error("POST https://example.test/v1?foo=1&key=plain-secret-value-99")
+    );
+    expect(customParamCleaned).toContain("key=[REDACTED_KEY]");
+    expect(customParamCleaned).not.toContain("plain-secret-value-99");
+
+    vi.clearAllMocks();
+    mockInteractionsCreate.mockRejectedValueOnce(
+      new Error("Bad response for key=AIzaMockedUpstreamLeak55555")
+    );
+    let caughtErr: Error | null = null;
+    try {
+      await extractBriefWithGemini("Fixed budget is $4,000.", [], "  trimmed-key-12345  ");
+    } catch (err) {
+      caughtErr = err as Error;
+    }
+    expect(caughtErr).not.toBeNull();
+    expect(caughtErr!.message).toContain("[REDACTED_KEY]");
+    expect(caughtErr!.message).not.toContain("AIzaMocked");
+  });
+
+  it("8. Cross-field reply merge reversal protects locked manual N/A and userEdited peer items unless unlocked", () => {
+    const baseNeg = runRuleOnlyFallback(
+      "We don't need an online pharmacy page yet."
+    );
+    expect(baseNeg.fields.pages_sections.items).toHaveLength(1);
+
+    const stateNa = briefReducer(
+      { ...initialWorkspaceState, analysis: baseNeg },
+      { type: "MARK_FIELD_NA", fieldId: "pages_sections" }
+    );
+    const reply = buildHybridAnalysis("Also include online pharmacy feature.", [
+      {
+        fieldId: "core_features",
+        value: "online pharmacy",
+        polarity: "include",
+        proposedStatus: "confirmed",
+        evidenceSpan: "online pharmacy",
+      },
+    ]);
+
+    const lockedNaPreview = computeReplyMergePreview(stateNa.analysis!, reply);
+    expect(lockedNaPreview.mergedAnalysis.fields.pages_sections.status).toBe("na");
+    expect(
+      lockedNaPreview.mergedAnalysis.fields.pages_sections.items[0].isSuperseded
+    ).toBeFalsy();
+
+    const baseEdited: BriefAnalysis = {
+      ...baseNeg,
+      fields: {
+        ...baseNeg.fields,
+        pages_sections: {
+          ...baseNeg.fields.pages_sections,
+          items: baseNeg.fields.pages_sections.items.map((item) => ({
+            ...item,
+            userEdited: true,
+          })),
+        },
+      },
+    };
+    const stillLocked = computeReplyMergePreview(baseEdited, reply);
+    expect(stillLocked.mergedAnalysis.fields.pages_sections.items[0].isSuperseded).toBeFalsy();
+    expect(stillLocked.mergedAnalysis.fields.pages_sections.items[0].status).toBe(
+      "unclear"
+    );
+
+    const unlockedPreview = computeReplyMergePreview(baseEdited, reply, {
+      unlockFields: ["pages_sections"],
+    });
+    expect(
+      unlockedPreview.mergedAnalysis.fields.pages_sections.items[0].isSuperseded
+    ).toBe(true);
+    expect(
+      unlockedPreview.mergedAnalysis.fields.pages_sections.items[0]
+        .supersededByMessageId
+    ).toBe("M2");
+    expect(unlockedPreview.mergedAnalysis.fields.pages_sections.status).toBe("na");
+  });
+
+  it("9. DISMISS_ITEM clears fallback/causal blockers, restores confirmed status, recounts auditor stats, and preserves backend", () => {
+    const base = runRuleOnlyFallback(
+      "Need launch by 2026-06-15 with user login."
+    );
+    const seeded: BriefAnalysis = {
+      ...base,
+      auditor: {
+        status: "done",
+        source: "hybrid",
+        backend: "decision2",
+        checkedCount: 1,
+        downgradedCount: 1,
+        keptCount: 0,
+      },
+      fields: {
+        ...base.fields,
+        deadline: {
+          fieldId: "deadline",
+          status: "contradiction",
+          items: [
+            {
+              id: "fb_deadline",
+              fieldId: "deadline",
+              value: "2026-06-15",
+              polarity: "include",
+              status: "contradiction",
+              evidenceSpan: "2026-06-15",
+              maskedStart: 15,
+              maskedEnd: 25,
+              origStart: 15,
+              origEnd: 25,
+              contextClause: "Need launch by 2026-06-15 with user login.",
+              flags: ["fallback_mode", "conflicting_values", "causal_schedule_conflict"],
+            },
+            {
+              id: "causal_asset_2",
+              fieldId: "deadline",
+              value: "Assets due 2026-06-20",
+              polarity: "include",
+              status: "contradiction",
+              evidenceSpan: "2026-06-20",
+              maskedStart: 0,
+              maskedEnd: 10,
+              origStart: 0,
+              origEnd: 10,
+              contextClause: "Assets due 2026-06-20",
+              flags: ["fallback_mode", "conflicting_values", "causal_schedule_conflict"],
+            },
+          ],
+        },
+        core_features: {
+          fieldId: "core_features",
+          status: "unclear",
+          items: [
+            {
+              id: "aud_1",
+              fieldId: "core_features",
+              value: "user login",
+              polarity: "include",
+              status: "unclear",
+              evidenceSpan: "user login",
+              maskedStart: 31,
+              maskedEnd: 41,
+              origStart: 31,
+              origEnd: 41,
+              contextClause: "with user login.",
+              flags: ["auditor_implicit_assumption:auth_login"],
+              auditorVerdict: "downgrade",
+            },
+          ],
+        },
+      },
+    };
+
+    const s0 = { ...initialWorkspaceState, analysis: seeded };
+    const s1 = briefReducer(s0, {
+      type: "SET_AUDITOR_STATUS",
+      status: "done",
+      source: "hybrid",
+    });
+    expect(s1.analysis?.auditor?.backend).toBe("decision2");
+
+    const s2 = briefReducer(s1, {
+      type: "DISMISS_ITEM",
+      fieldId: "deadline",
+      itemId: "causal_asset_2",
+    });
+    expect(s2.analysis?.fields.deadline.status).toBe("confirmed");
+    expect(s2.analysis?.fields.deadline.items[0].status).toBe("confirmed");
+    expect(s2.analysis?.fields.deadline.items[0].flags).toEqual(["fallback_mode"]);
+
+    const s3 = briefReducer(s2, {
+      type: "DISMISS_ITEM",
+      fieldId: "core_features",
+      itemId: "aud_1",
+    });
+    expect(s3.analysis?.auditor?.downgradedCount).toBe(0);
+    expect(s3.analysis?.auditor?.checkedCount).toBe(0);
+  });
+
+  it("10. REORDER_QUESTION with targetId swaps visible scoped questions cleanly over hidden missing questions", () => {
+    const base = runRuleOnlyFallback("Need a modern site with fast delivery.");
+    const s0 = {
+      ...initialWorkspaceState,
+      analysis: {
+        ...base,
+        questions: [
+          {
+            id: "q_design_references",
+            fieldId: "design_references" as FieldId,
+            priority: "medium" as const,
+            status: "unclear" as const,
+            text: "Clarify modern design style?",
+            selected: true,
+          },
+          {
+            id: "q_budget",
+            fieldId: "budget" as FieldId,
+            priority: "high" as const,
+            status: "missing" as const,
+            text: "What is your budget?",
+            selected: true,
+          },
+          {
+            id: "q_deadline",
+            fieldId: "deadline" as FieldId,
+            priority: "high" as const,
+            status: "contradiction" as const,
+            text: "Clarify deadline?",
+            selected: true,
+          },
+        ],
+      },
+    };
+
+    const movedDown = briefReducer(s0, {
+      type: "REORDER_QUESTION",
+      id: "q_design_references",
+      direction: "down",
+      targetId: "q_deadline",
+    });
+    expect(movedDown.analysis?.questions.map((q) => q.id)).toEqual([
+      "q_budget",
+      "q_deadline",
+      "q_design_references",
+    ]);
+
+    const movedUp = briefReducer(movedDown, {
+      type: "REORDER_QUESTION",
+      id: "q_design_references",
+      direction: "up",
+      targetId: "q_deadline",
+    });
+    expect(movedUp.analysis?.questions.map((q) => q.id)).toEqual([
+      "q_budget",
+      "q_design_references",
+      "q_deadline",
+    ]);
+  });
+
+  it("11. scanMaskedText formats timestamped dates cleanly without UTC timezone +/-1 day shift", () => {
+    const cases: Array<[string, string]> = [
+      ["Launch on May 15, 2026 at 12:05 AM", "2026-05-15"],
+      ["Launch on 2026-12-28 00:15:00", "2026-12-28"],
+      ["Deadline 2026-06-05 at 11:55 PM", "2026-06-05"],
+    ];
+
+    for (const [text, expectedIso] of cases) {
+      const dateHints = scanMaskedText(text).filter((h) => h.type === "date");
+      expect(dateHints.length).toBeGreaterThanOrEqual(1);
+      expect(dateHints.some((h) => h.normalized === expectedIso)).toBe(true);
     }
   });
 });

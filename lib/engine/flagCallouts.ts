@@ -8,6 +8,17 @@ export interface FlagCallout {
   decide: string;
 }
 
+type CalloutItemContext = Pick<
+  VerifiedItem,
+  | "fieldId"
+  | "value"
+  | "status"
+  | "auditorReason"
+  | "sourceSpeaker"
+  | "sourceRole"
+  | "supersededByMessageId"
+>;
+
 const VAGUE_DECIDE_BY_FIELD: Partial<Record<VerifiedItem["fieldId"], string>> = {
   design_references:
     "Ask for 2-3 reference URLs and specific layout/typography likes before quoting.",
@@ -25,217 +36,202 @@ const VAGUE_DECIDE_BY_FIELD: Partial<Record<VerifiedItem["fieldId"], string>> = 
     "Set exact duration (e.g., 14 or 30 days) and bug-only boundaries.",
 };
 
-function priorityForFlag(flag: string): number {
-  if (flag.startsWith("prompt_injection")) return 100;
-  if (flag.startsWith("non_client_speaker:")) return 85;
-  if (
-    flag === "conflicting_values" ||
-    flag === "contradiction" ||
-    flag.startsWith("conflicting_capability:") ||
-    flag === "causal_schedule_conflict"
-  ) {
-    return 90;
-  }
-  if (flag.startsWith("superseded_earlier_turn:")) return 25;
-  if (flag.startsWith("check_negation:")) return 80;
-  if (flag.startsWith("third_party_reference:")) return 70;
-  if (flag.startsWith("conditional_hedging:")) return 68;
-  if (flag.startsWith("scope_too_broad:")) return 60;
-  if (flag === "weak_evidence_citation" || flag === "weak_evidence") return 55;
-  if (flag.startsWith("auditor_implicit_assumption")) return 65;
-  if (flag.startsWith("vague_term:")) return 50;
-  if (flag === "fallback_mode") return 20;
-  return 30;
+interface FlagCalloutRule {
+  test: (flag: string) => boolean;
+  severity: number;
+  build: (
+    flag: string,
+    item?: CalloutItemContext
+  ) => Omit<FlagCallout, "flag" | "severity"> | null;
 }
 
-export function getFlagCallout(
-  flag: string,
-  item?: Pick<
-    VerifiedItem,
-    | "fieldId"
-    | "value"
-    | "status"
-    | "auditorReason"
-    | "sourceSpeaker"
-    | "sourceRole"
-    | "supersededByMessageId"
-  >
-): FlagCallout | null {
-  const severity = priorityForFlag(flag);
-
-  if (flag.startsWith("non_client_speaker:")) {
-    const speaker =
-      item?.sourceSpeaker ||
-      flag.slice("non_client_speaker:".length).trim() ||
-      "non-client";
-    const roleLabel = item?.sourceRole ?? "freelancer";
-    return {
-      flag,
-      severity,
-      title: `Non-client suggestion (${speaker} - ${roleLabel})`,
-      risk: `Spoken by ${speaker} (${roleLabel}), not the client -- cannot confirm billable scope without client sign-off.`,
-      decide: `Confirm with the client, or switch ${speaker}'s speaker role to Client if misattributed.`,
-    };
-  }
-
-  if (flag.startsWith("superseded_earlier_turn:")) {
-    const newerId =
-      item?.supersededByMessageId ||
-      flag.slice("superseded_earlier_turn:".length).trim() ||
-      "later turn";
-    return {
-      flag,
-      severity,
-      title: `Superseded by ${newerId}`,
-      risk: `Replaced chronologically by a later client update (${newerId}) so it does not trigger a false conflict.`,
-      decide: "No action needed unless you intentionally want to revert to this earlier value.",
-    };
-  }
-
-  if (flag.startsWith("prompt_injection")) {
-    return {
-      flag,
-      severity,
+const FLAG_CALLOUT_RULES: readonly FlagCalloutRule[] = [
+  {
+    test: (f) => f === "manual_user_entry" || f === "manual_user_promotion",
+    severity: 30,
+    build: () => null,
+  },
+  {
+    test: (f) => f.startsWith("prompt_injection"),
+    severity: 100,
+    build: () => ({
       title: "Instruction-like text blocked",
       risk: "Meta-instructions pasted inside client messages cannot override scope rules.",
       decide: "Ignore the instruction phrase and verify only genuine project requirements.",
-    };
-  }
-
-  if (flag === "causal_schedule_conflict") {
-    return {
-      flag,
-      severity,
+    }),
+  },
+  {
+    test: (f) => f === "causal_schedule_conflict",
+    severity: 90,
+    build: () => ({
       title: "Asset handoff conflicts with launch date",
       risk: "Client copy/assets arrive on or after the stated launch deadline, blocking delivery.",
       decide: "Ask which date moves so launch allows build and QA after asset handoff.",
-    };
-  }
-
-  if (flag.startsWith("conflicting_capability:")) {
-    const cap = flag.slice("conflicting_capability:".length) || "feature";
-    return {
-      flag,
-      severity,
-      title: `Capability conflict (${cap})`,
-      risk: `"${cap}" is both requested and excluded in the same client message.`,
-      decide: `Confirm whether "${cap}" belongs in Phase 1 deliverables or Out of Scope.`,
-    };
-  }
-
-  if (flag === "conflicting_values" || flag === "contradiction") {
-    return {
-      flag,
-      severity,
+    }),
+  },
+  {
+    test: (f) => f.startsWith("conflicting_capability:"),
+    severity: 90,
+    build: (f) => {
+      const cap = f.slice("conflicting_capability:".length) || "feature";
+      return {
+        title: `Capability conflict (${cap})`,
+        risk: `"${cap}" is both requested and excluded in the same client message.`,
+        decide: `Confirm whether "${cap}" belongs in Phase 1 deliverables or Out of Scope.`,
+      };
+    },
+  },
+  {
+    test: (f) => f === "conflicting_values" || f === "contradiction",
+    severity: 90,
+    build: () => ({
       title: "Conflicting statements in same field",
       risk: "Two incompatible values exist for this field; guessing wrong triggers mid-project rework.",
       decide: "Accept the winning value (dismiss the superseded hit) or confirm with the client.",
-    };
-  }
-
-  if (flag.startsWith("check_negation:")) {
-    const cue = flag.slice("check_negation:".length).trim();
-    return {
-      flag,
-      severity,
-      title: cue ? `Negated clause (${cue})` : "Negated clause",
-      risk: "Client explicitly deferred or rejected this item; shipping it as deliverables causes scope disputes.",
-      decide: "Click Confirm Out of Scope to log the exclusion safely outside Deliverables.",
-    };
-  }
-
-  if (flag.startsWith("third_party_reference:")) {
-    const ref = flag.slice("third_party_reference:".length).trim();
-    return {
-      flag,
-      severity,
-      title: ref ? `External reference (${ref})` : "Third-party reference",
-      risk: "Mentions a competitor site or past agency -- does not confirm your own scope or pricing.",
-      decide: "Ask if this referenced feature or figure applies to your build and budget.",
-    };
-  }
-
-  if (flag.startsWith("conditional_hedging:")) {
-    const cue = flag.slice("conditional_hedging:".length).trim();
-    return {
-      flag,
-      severity,
-      title: cue ? `Conditional / tentative phrasing (${cue})` : "Conditional phrasing",
-      risk: "Depends on an unconfirmed future condition or tentative phrasing rather than a firm commitment.",
-      decide: "Confirm whether this requirement is locked for Phase 1 or deferred out of scope.",
-    };
-  }
-
-  if (flag.startsWith("scope_too_broad:")) {
-    return {
-      flag,
-      severity,
-      title: "High-level concept, not page list",
-      risk: "Describes the overall product type instead of buildable pages or sections.",
-      decide: "Ask for explicit named pages (Home, Pricing, Checkout, etc.) before estimating.",
-    };
-  }
-
-  if (flag.startsWith("auditor_implicit_assumption")) {
-    return {
-      flag,
-      severity,
+    }),
+  },
+  {
+    test: (f) => f.startsWith("non_client_speaker:"),
+    severity: 85,
+    build: (f, item) => {
+      const speaker =
+        item?.sourceSpeaker ||
+        f.slice("non_client_speaker:".length).trim() ||
+        "non-client";
+      const roleLabel = item?.sourceRole ?? "freelancer";
+      return {
+        title: `Non-client suggestion (${speaker} - ${roleLabel})`,
+        risk: `Spoken by ${speaker} (${roleLabel}), not the client -- cannot confirm billable scope without client sign-off.`,
+        decide: `Confirm with the client, or switch ${speaker}'s speaker role to Client if misattributed.`,
+      };
+    },
+  },
+  {
+    test: (f) => f.startsWith("check_negation:"),
+    severity: 80,
+    build: (f) => {
+      const cue = f.slice("check_negation:".length).trim();
+      return {
+        title: cue ? `Negated clause (${cue})` : "Negated clause",
+        risk: "Client explicitly deferred or rejected this item; shipping it as deliverables causes scope disputes.",
+        decide: "Click Confirm Out of Scope to log the exclusion safely outside Deliverables.",
+      };
+    },
+  },
+  {
+    test: (f) => f.startsWith("third_party_reference:"),
+    severity: 70,
+    build: (f) => {
+      const ref = f.slice("third_party_reference:".length).trim();
+      return {
+        title: ref ? `External reference (${ref})` : "Third-party reference",
+        risk: "Mentions a competitor site or past agency -- does not confirm your own scope or pricing.",
+        decide: "Ask if this referenced feature or figure applies to your build and budget.",
+      };
+    },
+  },
+  {
+    test: (f) => f.startsWith("conditional_hedging:"),
+    severity: 68,
+    build: (f) => {
+      const cue = f.slice("conditional_hedging:".length).trim();
+      return {
+        title: cue ? `Conditional / tentative phrasing (${cue})` : "Conditional phrasing",
+        risk: "Depends on an unconfirmed future condition or tentative phrasing rather than a firm commitment.",
+        decide: "Confirm whether this requirement is locked for Phase 1 or deferred out of scope.",
+      };
+    },
+  },
+  {
+    test: (f) => f.startsWith("auditor_implicit_assumption"),
+    severity: 65,
+    build: (_f, item) => ({
       title: "Hidden implementation assumption (Auditor)",
       risk:
         item?.auditorReason ||
         "Confirmed requirement implies unstated implementation scope or acceptance logic.",
       decide:
         "Keep Unclear to confirm details with the client, or click Override Auditor if already bounded.",
-    };
-  }
-
-  if (flag === "weak_evidence_citation" || flag === "weak_evidence") {
-    return {
-      flag,
-      severity,
+    }),
+  },
+  {
+    test: (f) => f.startsWith("scope_too_broad:"),
+    severity: 60,
+    build: () => ({
+      title: "High-level concept, not page list",
+      risk: "Describes the overall product type instead of buildable pages or sections.",
+      decide: "Ask for explicit named pages (Home, Pricing, Checkout, etc.) before estimating.",
+    }),
+  },
+  {
+    test: (f) => f === "weak_evidence_citation" || f === "weak_evidence",
+    severity: 55,
+    build: () => ({
       title: "Weak supporting phrase",
       risk: "The matched quote is too generic or pronoun-heavy to prove a firm scope commitment.",
       decide: "Keep Unclear and ask the client to state the exact requirement explicitly.",
-    };
-  }
-
-  if (flag.startsWith("vague_term:")) {
-    const term = flag.slice("vague_term:".length).trim();
-    return {
-      flag,
-      severity,
-      title: term ? `Subjective term ("${term}")` : "Vague scope language",
-      risk: `Term "${term || "unclear"}" can mean very different effort levels between you and the client.`,
-      decide:
-        (item?.fieldId && VAGUE_DECIDE_BY_FIELD[item.fieldId]) ||
-        "Define measurable expectations or examples in writing before starting.",
-    };
-  }
-
-  if (flag === "fallback_mode") {
-    return {
-      flag,
-      severity,
+    }),
+  },
+  {
+    test: (f) => f.startsWith("vague_term:"),
+    severity: 50,
+    build: (f, item) => {
+      const term = f.slice("vague_term:".length).trim();
+      return {
+        title: term ? `Subjective term ("${term}")` : "Vague scope language",
+        risk: `Term "${term || "unclear"}" can mean very different effort levels between you and the client.`,
+        decide:
+          (item?.fieldId && VAGUE_DECIDE_BY_FIELD[item.fieldId]) ||
+          "Define measurable expectations or examples in writing before starting.",
+      };
+    },
+  },
+  {
+    test: (f) => f.startsWith("superseded_earlier_turn:"),
+    severity: 25,
+    build: (f, item) => {
+      const newerId =
+        item?.supersededByMessageId ||
+        f.slice("superseded_earlier_turn:".length).trim() ||
+        "later turn";
+      return {
+        title: `Superseded by ${newerId}`,
+        risk: `Replaced chronologically by a later client update (${newerId}) so it does not trigger a false conflict.`,
+        decide: "No action needed unless you intentionally want to revert to this earlier value.",
+      };
+    },
+  },
+  {
+    test: (f) => f === "fallback_mode",
+    severity: 20,
+    build: () => ({
       title: "Matched via local rules (Offline)",
       risk: "Detected locally without semantic nuance parsing; double-check surrounding wording.",
       decide: "Verify the highlighted slice below and click Confirm if it is an explicit commitment.",
-    };
-  }
+    }),
+  },
+];
 
-  if (flag === "manual_user_entry" || flag === "manual_user_promotion") {
-    return null;
+export function getFlagCallout(
+  flag: string,
+  item?: CalloutItemContext
+): FlagCallout | null {
+  for (const rule of FLAG_CALLOUT_RULES) {
+    if (!rule.test(flag)) continue;
+    const body = rule.build(flag, item);
+    return body ? { flag, severity: rule.severity, ...body } : null;
   }
 
   return {
     flag,
-    severity,
+    severity: 30,
     title: flag.replace(/_/g, " "),
     risk: "Flagged for human verification before entering finalized deliverables.",
     decide: "Review the exact source slice and confirm, clarify, or mark N/A.",
   };
 }
 
-export function getItemCallouts(item: VerifiedItem): FlagCallout[] {
+function getItemCallouts(item: VerifiedItem): FlagCallout[] {
   const seen = new Set<string>();
   const callouts: FlagCallout[] = [];
 
@@ -269,6 +265,5 @@ export function getItemCallouts(item: VerifiedItem): FlagCallout[] {
 
 export function getPrimaryCallout(item: VerifiedItem): FlagCallout | null {
   if (item.status === "confirmed") return null;
-  const list = getItemCallouts(item);
-  return list[0] ?? null;
+  return getItemCallouts(item)[0] ?? null;
 }

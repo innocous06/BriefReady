@@ -50,7 +50,7 @@ export function buildHighlightSegments(
     const audit = fields[fieldId];
     if (!audit) continue;
     for (const item of audit.items) {
-      if (item.status === "na" || item.status === "missing") continue;
+      if (item.isSuperseded || item.status === "na" || item.status === "missing") continue;
       if (item.flags.includes("manual_user_entry")) continue;
       if (
         item.origStart >= 0 &&

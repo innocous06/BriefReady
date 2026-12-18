@@ -49,17 +49,20 @@ export interface PreparedAIRequest {
 const NEGATED_SCOPE_KEYWORD_REGEX =
   /\b(user\s+accounts?|blogs?|checkouts?|payments?|logins?|auth(?:entication)?|bookings?|e-?commerce|ecommerce|search|dashboards?|admin\s+panel|forums?|shop|cart|newsletter|cms)\b/i;
 
+const EXCLUDED_LABEL_MAP: Readonly<Record<string, string>> = {
+  blogs: "blog",
+  checkouts: "checkout",
+  payments: "payments",
+  logins: "login",
+  bookings: "booking",
+  dashboards: "dashboard",
+  forums: "forum",
+};
+
 function normalizeExcludedKeywordLabel(matched: string): string {
   const lower = matched.trim().toLowerCase();
   if (lower.startsWith("user account")) return "user accounts";
-  if (lower === "blogs") return "blog";
-  if (lower === "checkouts") return "checkout";
-  if (lower === "payments") return "payments";
-  if (lower === "logins") return "login";
-  if (lower === "bookings") return "booking";
-  if (lower === "dashboards") return "dashboard";
-  if (lower === "forums") return "forum";
-  return lower;
+  return EXCLUDED_LABEL_MAP[lower] ?? lower;
 }
 
 interface CoveredSpan {
@@ -97,7 +100,7 @@ function collectCoveredSpans(
  * when Gemini (especially under minimal thinking) omits an explicit negation clause
  * like "We don't need a blog yet" on maskedText.
  */
-export function synthesizeOmittedNegatedScopeItems(
+function synthesizeOmittedNegatedScopeItems(
   maskedText: string,
   rawItems: readonly RawExtractionItem[],
   precomputedSpans?: CoveredSpan[]
@@ -178,7 +181,7 @@ export function synthesizeOmittedNegatedScopeItems(
  * such as "2 rounds of revisions") when Pass-1 Hybrid omits them under minimal thinking.
  * Final turn attribution, non-client blocking, and safety checks still run in evaluateSafetyGuards().
  */
-export function synthesizeOmittedAnchoredScalarHints(
+function synthesizeOmittedAnchoredScalarHints(
   maskedText: string,
   scanHints: readonly ScanHint[],
   rawItems: readonly RawExtractionItem[],
@@ -233,27 +236,53 @@ export function synthesizeOmittedAnchoredScalarHints(
   return synthesized;
 }
 
+export function filterHeaderScanHints(
+  rawHints: readonly ScanHint[],
+  replacements: readonly OffsetReplacement[],
+  excludedHeaderRanges?: readonly { start: number; end: number }[]
+): ScanHint[] {
+  if (!excludedHeaderRanges || excludedHeaderRanges.length === 0) {
+    return [...rawHints];
+  }
+  return rawHints.filter((h) => {
+    const mapped = mapMaskedSpanToOriginal(h.start, h.end, replacements);
+    return !spanOverlapsAnyRange(
+      mapped.origStart,
+      mapped.origEnd,
+      excludedHeaderRanges
+    );
+  });
+}
+
+export function buildThreadSummary(
+  parsed?: ParsedThread,
+  distilled?: DistilledThread | null,
+  originalLength = 0,
+  maskedLength = 0
+): BriefAnalysis["thread"] {
+  if (!parsed?.isThread) return undefined;
+  return {
+    isThread: true,
+    speakers: parsed.speakers,
+    turns: distilled?.turns ?? parsed.turns,
+    distilled: distilled?.distilled ?? false,
+    originalCharCount: distilled?.originalCharCount ?? originalLength,
+    distilledCharCount: distilled?.distilledCharCount ?? maskedLength,
+    omittedChatterCount: distilled?.omittedChatterCount ?? 0,
+    omittedOverflowCount: distilled?.omittedOverflowCount ?? 0,
+  };
+}
+
 export function prepareRequestForAI(
   originalText: string,
   excludedHeaderRanges?: readonly { start: number; end: number }[]
 ): PreparedAIRequest {
   const { maskedText, replacements } = maskPII(originalText);
-  const rawHints = scanMaskedText(maskedText);
-  const scanHints =
-    excludedHeaderRanges && excludedHeaderRanges.length > 0
-      ? rawHints.filter((h) => {
-          const mapped = mapMaskedSpanToOriginal(
-            h.start,
-            h.end,
-            replacements
-          );
-          return !spanOverlapsAnyRange(
-            mapped.origStart,
-            mapped.origEnd,
-            excludedHeaderRanges
-          );
-        })
-      : rawHints;
+  const scanHints = filterHeaderScanHints(
+    scanMaskedText(maskedText),
+    replacements,
+    excludedHeaderRanges
+  );
   return {
     originalText,
     maskedText,
@@ -337,20 +366,11 @@ export function buildHybridAnalysis(
     weightedEarned,
     weightedTotal,
     uncoveredSentences,
-    thread: isThread
-      ? {
-          isThread: true,
-          speakers: threadInfo!.parsed.speakers,
-          turns: threadInfo!.distilled?.turns ?? threadInfo!.parsed.turns,
-          distilled: threadInfo!.distilled?.distilled ?? false,
-          originalCharCount:
-            threadInfo!.distilled?.originalCharCount ?? originalText.length,
-          distilledCharCount:
-            threadInfo!.distilled?.distilledCharCount ?? prep.maskedText.length,
-          omittedChatterCount: threadInfo!.distilled?.omittedChatterCount ?? 0,
-          omittedOverflowCount:
-            threadInfo!.distilled?.omittedOverflowCount ?? 0,
-        }
-      : undefined,
+    thread: buildThreadSummary(
+      threadInfo?.parsed,
+      threadInfo?.distilled,
+      originalText.length,
+      prep.maskedText.length
+    ),
   };
 }

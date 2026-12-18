@@ -11,62 +11,90 @@ interface RawMatch {
   priority: number;
 }
 
-const EMAIL_REGEX = /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g;
-const URL_PROTOCOL_REGEX = /https?:\/\/[^\s<>"')\]}]+/gi;
-const URL_WWW_REGEX =
-  /\bwww\.[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}(?:\/[^\s<>"')\]}]*)?/gi;
-const URL_SHORTLINK_REGEX =
-  /\b(?:wa\.me|t\.me|bit\.ly|tinyurl\.com|loom\.com|youtu\.be)\/[^\s<>"')\]}]+/gi;
-
-const PHONE_PAREN_REGEX =
-  /(?<![\w$\u20B9\u20AC\u00A3])(?:\+\d{1,3}[\s.-]?)?\(\d{2,4}\)[\s.-]?\d{3,4}[\s.-]?\d{3,4}(?!\d)/g;
-const PHONE_INTL_SEP_REGEX =
-  /(?<![\w$\u20B9\u20AC\u00A3])\+\d{1,3}(?:[\s.-]?\d{2,5}){2,4}(?!\d)/g;
-const PHONE_INTL_COMPACT_REGEX =
-  /(?<![\w$\u20B9\u20AC\u00A3])\+\d{8,15}(?!\d)/g;
-const PHONE_3_3_4_REGEX =
-  /(?<![\w$\u20B9\u20AC\u00A3./-])\d{3}[\s.-]\d{3}[\s.-]\d{4}(?![\w/-]|\.\d)/g;
-const PHONE_DOMESTIC_LOCAL_REGEX =
-  /(?<![\w$\u20B9\u20AC\u00A3./-])(?:0\d{3,4}[\s.-]\d{6,7}|0\d{2,4}[\s.-]\d{3,4}[\s.-]\d{3,4}|[6-9]\d{4}[\s.-]\d{5})(?![\w/-]|\.\d)/g;
+interface PiiRule {
+  regex: RegExp;
+  type: "EMAIL" | "PHONE" | "URL";
+  priority: number;
+  stripPunct?: boolean;
+  isPhone?: boolean;
+}
 
 const DATE_LIKE_REGEX =
   /^(?:\d{4}[-/.]\d{1,2}[-/.]\d{1,2}|\d{1,2}[-/.]\d{1,2}[-/.]\d{2,4})$/;
 
-function stripTrailingUrlPunctuation(url: string): string {
-  return url.replace(/[.,;:!?]+$/, "");
-}
+const PII_RULES: readonly PiiRule[] = [
+  {
+    regex: /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g,
+    type: "EMAIL",
+    priority: 3,
+  },
+  { regex: /https?:\/\/[^\s<>"')\]}]+/gi, type: "URL", priority: 2, stripPunct: true },
+  {
+    regex: /\bwww\.[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}(?:\/[^\s<>"')\]}]*)?/gi,
+    type: "URL",
+    priority: 2,
+    stripPunct: true,
+  },
+  {
+    regex: /\b(?:wa\.me|t\.me|bit\.ly|tinyurl\.com|loom\.com|youtu\.be)\/[^\s<>"')\]}]+/gi,
+    type: "URL",
+    priority: 2,
+    stripPunct: true,
+  },
+  {
+    regex: /(?<![\w$\u20B9\u20AC\u00A3])(?:\+\d{1,3}[\s.-]?)?\(\d{2,4}\)[\s.-]?\d{3,4}[\s.-]?\d{3,4}(?!\d)/g,
+    type: "PHONE",
+    priority: 1,
+    isPhone: true,
+  },
+  {
+    regex: /(?<![\w$\u20B9\u20AC\u00A3])\+\d{1,3}(?:[\s.-]?\d{2,5}){2,4}(?!\d)/g,
+    type: "PHONE",
+    priority: 1,
+    isPhone: true,
+  },
+  { regex: /(?<![\w$\u20B9\u20AC\u00A3])\+\d{8,15}(?!\d)/g, type: "PHONE", priority: 1, isPhone: true },
+  {
+    regex: /(?<![\w$\u20B9\u20AC\u00A3./-])\d{3}[\s.-]\d{3}[\s.-]\d{4}(?![\w/-]|\.\d)/g,
+    type: "PHONE",
+    priority: 1,
+    isPhone: true,
+  },
+  {
+    regex: /(?<![\w$\u20B9\u20AC\u00A3./-])(?:0\d{3,4}[\s.-]\d{6,7}|0\d{2,4}[\s.-]\d{3,4}[\s.-]\d{3,4}|[6-9]\d{4}[\s.-]\d{5})(?![\w/-]|\.\d)/g,
+    type: "PHONE",
+    priority: 1,
+    isPhone: true,
+  },
+];
 
 function isLikelyPhone(candidate: string, input: string, start: number): boolean {
-  if (DATE_LIKE_REGEX.test(candidate)) {
-    return false;
-  }
-  if (start > 0 && /[$\u20AC\u00A3\u20B9]/.test(input[start - 1])) {
-    return false;
-  }
+  if (DATE_LIKE_REGEX.test(candidate)) return false;
+  if (start > 0 && /[$\u20AC\u00A3\u20B9]/.test(input[start - 1])) return false;
   const digits = candidate.replace(/\D/g, "");
   return digits.length >= 7 && digits.length <= 15;
 }
 
-function collectRegexMatches(
-  input: string,
-  regex: RegExp,
-  type: "EMAIL" | "PHONE" | "URL",
-  priority: number,
-  cleanFn?: (val: string) => string,
-  validateFn?: (val: string, start: number) => boolean
-): RawMatch[] {
+function collectRuleMatches(input: string, rule: PiiRule): RawMatch[] {
   const results: RawMatch[] = [];
-  const re = new RegExp(regex.source, regex.flags);
+  rule.regex.lastIndex = 0;
   let match: RegExpExecArray | null;
-  while ((match = re.exec(input)) !== null) {
-    const raw = match[0];
-    const cleaned = cleanFn ? cleanFn(raw) : raw;
+  while ((match = rule.regex.exec(input)) !== null) {
+    const cleaned = rule.stripPunct
+      ? match[0].replace(/[.,;:!?]+$/, "")
+      : match[0];
     if (!cleaned) continue;
     const origStart = match.index;
     const origEnd = origStart + cleaned.length;
     if (splitsSurrogate(input, origStart, origEnd)) continue;
-    if (validateFn && !validateFn(cleaned, origStart)) continue;
-    results.push({ type, original: cleaned, origStart, origEnd, priority });
+    if (rule.isPhone && !isLikelyPhone(cleaned, input, origStart)) continue;
+    results.push({
+      type: rule.type,
+      original: cleaned,
+      origStart,
+      origEnd,
+      priority: rule.priority,
+    });
   }
   return results;
 }
@@ -75,70 +103,7 @@ export function maskPII(input: string): {
   maskedText: string;
   replacements: OffsetReplacement[];
 } {
-  const candidates: RawMatch[] = [
-    ...collectRegexMatches(input, EMAIL_REGEX, "EMAIL", 3),
-    ...collectRegexMatches(
-      input,
-      URL_PROTOCOL_REGEX,
-      "URL",
-      2,
-      stripTrailingUrlPunctuation
-    ),
-    ...collectRegexMatches(
-      input,
-      URL_WWW_REGEX,
-      "URL",
-      2,
-      stripTrailingUrlPunctuation
-    ),
-    ...collectRegexMatches(
-      input,
-      URL_SHORTLINK_REGEX,
-      "URL",
-      2,
-      stripTrailingUrlPunctuation
-    ),
-    ...collectRegexMatches(
-      input,
-      PHONE_PAREN_REGEX,
-      "PHONE",
-      1,
-      undefined,
-      (val, start) => isLikelyPhone(val, input, start)
-    ),
-    ...collectRegexMatches(
-      input,
-      PHONE_INTL_SEP_REGEX,
-      "PHONE",
-      1,
-      undefined,
-      (val, start) => isLikelyPhone(val, input, start)
-    ),
-    ...collectRegexMatches(
-      input,
-      PHONE_INTL_COMPACT_REGEX,
-      "PHONE",
-      1,
-      undefined,
-      (val, start) => isLikelyPhone(val, input, start)
-    ),
-    ...collectRegexMatches(
-      input,
-      PHONE_3_3_4_REGEX,
-      "PHONE",
-      1,
-      undefined,
-      (val, start) => isLikelyPhone(val, input, start)
-    ),
-    ...collectRegexMatches(
-      input,
-      PHONE_DOMESTIC_LOCAL_REGEX,
-      "PHONE",
-      1,
-      undefined,
-      (val, start) => isLikelyPhone(val, input, start)
-    ),
-  ];
+  const candidates = PII_RULES.flatMap((rule) => collectRuleMatches(input, rule));
 
   candidates.sort((a, b) => {
     if (a.origStart !== b.origStart) return a.origStart - b.origStart;
@@ -194,28 +159,27 @@ export function maskPII(input: string): {
   return { maskedText, replacements };
 }
 
-function mapSingleMaskedOffset(
+function mapSingleOffset(
   pos: number,
   isEnd: boolean,
+  direction: "maskedToOrig" | "origToMasked",
   replacements: readonly OffsetReplacement[]
 ): number {
   let delta = 0;
+  const toOrig = direction === "maskedToOrig";
   for (const r of replacements) {
-    if (pos < r.maskedStart) {
-      return Math.max(0, pos - delta);
-    }
-    if (pos === r.maskedStart) {
-      return isEnd ? r.origStart : r.origStart;
-    }
-    if (pos < r.maskedEnd) {
-      return isEnd ? r.origEnd : r.origStart;
-    }
-    delta += r.maskedEnd - r.maskedStart - (r.origEnd - r.origStart);
-    if (pos === r.maskedEnd) {
-      return r.origEnd;
-    }
+    const srcStart = toOrig ? r.maskedStart : r.origStart;
+    const srcEnd = toOrig ? r.maskedEnd : r.origEnd;
+    const dstStart = toOrig ? r.origStart : r.maskedStart;
+    const dstEnd = toOrig ? r.origEnd : r.maskedEnd;
+
+    if (pos < srcStart) return Math.max(0, pos + delta);
+    if (pos === srcStart) return dstStart;
+    if (pos < srcEnd) return isEnd ? dstEnd : dstStart;
+    delta += dstEnd - dstStart - (srcEnd - srcStart);
+    if (pos === srcEnd) return dstEnd;
   }
-  return Math.max(0, pos - delta);
+  return Math.max(0, pos + delta);
 }
 
 export function mapMaskedSpanToOriginal(
@@ -224,40 +188,16 @@ export function mapMaskedSpanToOriginal(
   replacements: readonly OffsetReplacement[],
   originalText?: string
 ): { origStart: number; origEnd: number } {
-  const origStart = mapSingleMaskedOffset(maskedStart, false, replacements);
+  const origStart = mapSingleOffset(maskedStart, false, "maskedToOrig", replacements);
   const origEnd = Math.max(
     origStart,
-    mapSingleMaskedOffset(maskedEnd, true, replacements)
+    mapSingleOffset(maskedEnd, true, "maskedToOrig", replacements)
   );
   if (typeof originalText === "string") {
     const safe = clampSurrogateRange(originalText, origStart, origEnd);
     return { origStart: safe.start, origEnd: safe.end };
   }
   return { origStart, origEnd };
-}
-
-function mapSingleOriginalOffset(
-  origPos: number,
-  isEnd: boolean,
-  replacements: readonly OffsetReplacement[]
-): number {
-  let delta = 0;
-  for (const r of replacements) {
-    if (origPos < r.origStart) {
-      return Math.max(0, origPos + delta);
-    }
-    if (origPos === r.origStart) {
-      return r.maskedStart;
-    }
-    if (origPos < r.origEnd) {
-      return isEnd ? r.maskedEnd : r.maskedStart;
-    }
-    delta += r.maskedEnd - r.maskedStart - (r.origEnd - r.origStart);
-    if (origPos === r.origEnd) {
-      return r.maskedEnd;
-    }
-  }
-  return Math.max(0, origPos + delta);
 }
 
 /**
@@ -269,14 +209,14 @@ export function mapOriginalSpanToMasked(
   replacements: readonly OffsetReplacement[],
   maskedText?: string
 ): { maskedStart: number; maskedEnd: number } {
-  let maskedStart = mapSingleOriginalOffset(origStart, false, replacements);
-  let maskedEnd = Math.max(
+  const maskedStart = mapSingleOffset(origStart, false, "origToMasked", replacements);
+  const maskedEnd = Math.max(
     maskedStart,
-    mapSingleOriginalOffset(origEnd, true, replacements)
+    mapSingleOffset(origEnd, true, "origToMasked", replacements)
   );
   if (typeof maskedText === "string") {
-    maskedStart = Math.max(0, Math.min(maskedStart, maskedText.length));
-    maskedEnd = Math.max(maskedStart, Math.min(maskedEnd, maskedText.length));
+    const safe = clampSurrogateRange(maskedText, maskedStart, maskedEnd);
+    return { maskedStart: safe.start, maskedEnd: safe.end };
   }
   return { maskedStart, maskedEnd };
 }

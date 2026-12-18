@@ -16,7 +16,6 @@ import {
 } from "lucide-react";
 import type { BriefAnalysis, FieldId } from "@/lib/types/brief";
 import { FIELD_META_BY_ID } from "@/lib/rules/schema";
-import { maskPII } from "@/lib/engine/masker";
 import { detectNonProjectInput } from "@/lib/engine/inputQuality";
 import { parseMessageThread } from "@/lib/engine/threadParser";
 import {
@@ -31,6 +30,7 @@ import {
 import { getSampleClientReply } from "@/lib/rules/samples";
 import { STATUS_DISPLAY } from "@/components/statusStyles";
 import { StatusTag } from "@/components/StatusTag";
+import { summarizePiiCounts } from "@/components/uiHelpers";
 import { Button } from "@/components/ui/button";
 
 interface MergeReplyDrawerProps {
@@ -46,27 +46,6 @@ interface MergeReplyDrawerProps {
 }
 
 const EASE_OUT = [0.22, 1, 0.36, 1] as const;
-
-function summarizeMaskCounts(text: string): { total: number; label: string } {
-  if (!text.trim()) return { total: 0, label: "0 PII" };
-  const counts = { EMAIL: 0, PHONE: 0, URL: 0 };
-  for (const r of maskPII(text).replacements) {
-    counts[r.type] += 1;
-  }
-  const total = counts.EMAIL + counts.PHONE + counts.URL;
-  if (total === 0) return { total: 0, label: "0 PII" };
-  const parts: string[] = [];
-  if (counts.EMAIL > 0) {
-    parts.push(`${counts.EMAIL} email${counts.EMAIL > 1 ? "s" : ""}`);
-  }
-  if (counts.PHONE > 0) {
-    parts.push(`${counts.PHONE} phone${counts.PHONE > 1 ? "s" : ""}`);
-  }
-  if (counts.URL > 0) {
-    parts.push(`${counts.URL} URL${counts.URL > 1 ? "s" : ""}`);
-  }
-  return { total, label: `${parts.join(", ")} masked locally` };
-}
 
 export function MergeReplyDrawer({
   open,
@@ -111,7 +90,7 @@ export function MergeReplyDrawer({
     : MAX_REQUEST_CHARS;
   const isOverLimit = replyText.length > effectiveMaxChars;
   const maskSummary = React.useMemo(
-    () => summarizeMaskCounts(replyText),
+    () => summarizePiiCounts(replyText),
     [replyText]
   );
 
@@ -308,7 +287,10 @@ export function MergeReplyDrawer({
                         const q = next.trim()
                           ? detectNonProjectInput(next)
                           : { rejected: false };
-                        if (!q.rejected && next.length <= effectiveMaxChars) {
+                        const nextMax = parseMessageThread(next).isThread
+                          ? MAX_THREAD_CHARS
+                          : MAX_REQUEST_CHARS;
+                        if (!q.rejected && next.length <= nextMax) {
                           setErrorMsg(null);
                         }
                       }
@@ -323,7 +305,7 @@ export function MergeReplyDrawer({
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="inline-flex items-center gap-1.5 rounded-full border border-[#2B7A58]/25 bg-[#2B7A58]/8 px-3 py-1 text-[11px] font-medium text-foreground dark:border-[#59C39F]/30 dark:bg-[#59C39F]/12">
                       <Lock className="size-3 shrink-0 text-[#2B7A58] dark:text-[#59C39F]" />
-                      <span>{maskSummary.label}</span>
+                      <span>{maskSummary.drawerLabel}</span>
                     </div>
                   </div>
 
@@ -532,7 +514,7 @@ export function MergeReplyDrawer({
                   <Button
                     type="button"
                     size="sm"
-                    disabled={!hasApplicableChanges && (preview?.lockedFieldIds.length ?? 0) === 0}
+                    disabled={!hasApplicableChanges}
                     onClick={handleApply}
                     className="tactile-press h-8 gap-1.5 rounded-full bg-brand px-4 text-xs font-semibold text-brand-foreground shadow-xs hover:brightness-110"
                   >

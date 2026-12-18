@@ -35,6 +35,14 @@ export interface DistilledThread {
 const CHATTER_ACK_REGEX =
   /^(?:hi+|hey+|hello+|good\s+(?:morning|afternoon|evening)|morning|afternoon|thanks(?:\s+(?:so\s+much|a\s+lot))?|thank\s+you|thx|ty|ok(?:ay)?(?:\s+thanks)?|sounds\s+good|looks\s+good|cool+|got\s+it|sure|np|no\s+problem|no\s+worries|yes|yep|yeah|will\s+do|on\s+a\s+call|let\s+me\s+check|one\s+sec|just\s+a\s+sec|talk\s+soon|bye+|great|awesome|perfect|noted|pinging\s+you|checking\s+in|grabbing\s+coffee)[.!?\s]*$/i;
 
+function safeTruncate(text: string, maxChars: number): string {
+  if (text.length <= maxChars) return text;
+  const clamped = clampSurrogateRange(text, 0, maxChars);
+  const safeEnd =
+    clamped.end > maxChars ? Math.max(0, clamped.end - 2) : clamped.end;
+  return text.slice(0, safeEnd);
+}
+
 const SUBSTANTIVE_CUE_REGEX =
   /\b(?:actually|correction|updated?|change|instead|wait|include|add|remove|build|need|want|must|launch|budget|price|cost|quote|estimate|deadline|due|date|pages?|sections?|site|app|portal|blog|login|auth|checkout|payments?|booking|cms|dashboard|search|filter|multilingual|crm|erp|wordpress|webflow|shopify|next\.?js|figma|revisions?|support|maintenance|copy|photos|assets|ignore|instructions?)\b/i;
 
@@ -122,7 +130,7 @@ export function distillThreadForAnalysis(
   const originalCharCount = parsed.rawText.length;
 
   if (!parsed.isThread || parsed.turns.length === 0) {
-    const trimmed = parsed.rawText.slice(0, maxChars);
+    const trimmed = safeTruncate(parsed.rawText, maxChars);
     return {
       distilledText: trimmed,
       turns: parsed.turns,
@@ -191,10 +199,10 @@ export function distillThreadForAnalysis(
 
   for (let i = 0; i < active.length; i += 1) {
     const turn = active[i].turn;
-    let piece = turn.rawText;
-    if (active.length === 1 && piece.length > maxChars) {
-      piece = piece.slice(0, maxChars);
-    }
+    const piece =
+      active.length === 1 && turn.rawText.length > maxChars
+        ? safeTruncate(turn.rawText, maxChars)
+        : turn.rawText;
     if (i > 0) {
       chunks.push("\n");
       cursor += 1;

@@ -1,3 +1,4 @@
+import { AUDIT_CATEGORY_COPY } from "@/lib/ai/apiUtils";
 import {
   FIELD_IDS,
   type AuditVerdictItem,
@@ -40,10 +41,8 @@ const IMPLICIT_CAPABILITY_RULES: readonly ImplicitCapabilityRule[] = [
       /\b(?:oauth|google(?:\s+(?:login|auth|sso))?|sso|supabase(?:\s+auth)?|auth0|clerk|magic\s+link|password\s+reset|rbac|role[- ]based|\d+\s+roles?|admin\s+(?:and|&|\/)\s+(?:member|editor|viewer|user|client)|email\s*\/\s*password|2fa|mfa)\b/i.test(
         ctx
       ),
-    reason:
-      "Mentions authentication or accounts without naming provider, password reset, or role permissions.",
-    suggestedQuestion:
-      "For authentication, which sign-in methods (e.g., email/password, Google SSO, or magic link), password reset flow, and distinct user roles are needed?",
+    reason: AUDIT_CATEGORY_COPY.auth_login.reason,
+    suggestedQuestion: AUDIT_CATEGORY_COPY.auth_login.suggestedQuestion,
   },
   {
     tag: "payments_checkout",
@@ -53,10 +52,8 @@ const IMPLICIT_CAPABILITY_RULES: readonly ImplicitCapabilityRule[] = [
       /\b(?:stripe|razorpay|paypal|shopify|paddle|lemonsqueezy|one[- ]?time|recurring|subscription\s+tiers?|webhook|refund|currency|tax|vat|gst|\d+\s+fixed\s+(?:products?|plans?))\b/i.test(
         ctx
       ),
-    reason:
-      "Mentions payments or checkout without specifying processor, one-time vs recurring pricing, taxes, or refunds.",
-    suggestedQuestion:
-      "Which payment provider (e.g., Stripe, Razorpay) should be used, is pricing one-time or recurring subscriptions, and do we need tax/invoice/refund handling?",
+    reason: AUDIT_CATEGORY_COPY.payments_checkout.reason,
+    suggestedQuestion: AUDIT_CATEGORY_COPY.payments_checkout.suggestedQuestion,
   },
   {
     tag: "booking_scheduling",
@@ -66,10 +63,8 @@ const IMPLICIT_CAPABILITY_RULES: readonly ImplicitCapabilityRule[] = [
       /\b(?:calendly|cal\.com|acuity|google\s+calendar|cancellation|reschedul|timezone|time\s+zone|buffer|deposit|slots?|availability\s+windows?)\b/i.test(
         ctx
       ),
-    reason:
-      "Mentions booking or scheduling without calendar provider, timezone, buffer, cancellation, or deposit rules.",
-    suggestedQuestion:
-      "Will booking embed a tool like Calendly/Cal.com or require custom availability rules (timezones, buffer times, cancellation window, or upfront deposit)?",
+    reason: AUDIT_CATEGORY_COPY.booking_scheduling.reason,
+    suggestedQuestion: AUDIT_CATEGORY_COPY.booking_scheduling.suggestedQuestion,
   },
   {
     tag: "cms_admin",
@@ -79,10 +74,8 @@ const IMPLICIT_CAPABILITY_RULES: readonly ImplicitCapabilityRule[] = [
       /\b(?:sanity|contentful|strapi|wordpress|webflow|payload|metrics|kpi|analytics\s+charts?|roles?|permissions?|editable\s+(?:fields?|sections?|pages?))\b/i.test(
         ctx
       ),
-    reason:
-      "Mentions a CMS or admin dashboard without naming the platform, editable collections, metrics, or user permissions.",
-    suggestedQuestion:
-      "Which CMS platform is expected (or custom), which exact collections/metrics should be managed inside the admin dashboard, and who gets edit permissions?",
+    reason: AUDIT_CATEGORY_COPY.cms_admin.reason,
+    suggestedQuestion: AUDIT_CATEGORY_COPY.cms_admin.suggestedQuestion,
   },
   {
     tag: "multilingual",
@@ -90,10 +83,8 @@ const IMPLICIT_CAPABILITY_RULES: readonly ImplicitCapabilityRule[] = [
       /\b(?:multilingual|multi[- ]?language|translations?|i18n|localized|localisation|localization)\b/i,
     isQualified: (ctx) =>
       LANGUAGE_NAME_REGEX.test(ctx) && TRANSLATION_OWNER_REGEX.test(ctx),
-    reason:
-      "Mentions multi-language support without naming target languages and who supplies translated copy.",
-    suggestedQuestion:
-      "Which exact languages are required for launch, and will your team supply translated copy or do you expect automated/agency translation?",
+    reason: AUDIT_CATEGORY_COPY.multilingual.reason,
+    suggestedQuestion: AUDIT_CATEGORY_COPY.multilingual.suggestedQuestion,
   },
   {
     tag: "third_party_integration",
@@ -102,10 +93,8 @@ const IMPLICIT_CAPABILITY_RULES: readonly ImplicitCapabilityRule[] = [
     isQualified: (ctx) =>
       INTEGRATION_PROVIDER_REGEX.test(ctx) &&
       INTEGRATION_DIRECTION_REGEX.test(ctx),
-    reason:
-      "Mentions external CRM/API/ERP sync without naming both the target system and exact synced fields/direction.",
-    suggestedQuestion:
-      "Which external system (e.g., HubSpot, Salesforce, Airtable) should we integrate with, which data fields sync, and is the sync one-way or two-way?",
+    reason: AUDIT_CATEGORY_COPY.third_party_integration.reason,
+    suggestedQuestion: AUDIT_CATEGORY_COPY.third_party_integration.suggestedQuestion,
   },
   {
     tag: "search_filtering",
@@ -114,10 +103,8 @@ const IMPLICIT_CAPABILITY_RULES: readonly ImplicitCapabilityRule[] = [
       /\b(?:algolia|typesense|meilisearch|elasticsearch|by\s+(?:category|price|date|location|tag|keyword)|filter(?:ed|ing)?\s+by|search(?:ing|es)?\s+(?:products?|listings?|articles?|posts?|catalog))\b/i.test(
         ctx
       ),
-    reason:
-      "Mentions search or filtering without defining which entities are indexed or which filter criteria apply.",
-    suggestedQuestion:
-      "Which exact items should be searchable (e.g., catalog products, blog posts, locations), and which specific filter attributes are required?",
+    reason: AUDIT_CATEGORY_COPY.search_filtering.reason,
+    suggestedQuestion: AUDIT_CATEGORY_COPY.search_filtering.suggestedQuestion,
   },
   {
     tag: "other_hidden_scope",
@@ -197,7 +184,7 @@ export function collectAuditableItems(analysis: BriefAnalysis): VerifiedItem[] {
   return result;
 }
 
-export function extractLocalAuditClause(item: VerifiedItem): string {
+function extractLocalAuditClause(item: VerifiedItem): string {
   const base = item.contextClause?.trim() || item.value;
   const subClauses = base.split(
     /,\s*(?:while|whereas|also|and\s+(?:also|require|support|add))\b|;\s*/i

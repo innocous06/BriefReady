@@ -14,7 +14,7 @@
   <img src="./docs/badges/nextjs.svg" alt="Next.js 16.4" />
   <img src="./docs/badges/typescript.svg" alt="TypeScript 5" />
   <img src="./docs/badges/cloudflare.svg" alt="Cloudflare Workers" />
-  <img src="./docs/badges/unit-tests.svg" alt="Unit Tests 111/111" />
+  <img src="./docs/badges/unit-tests.svg" alt="Unit Tests 116/116" />
   <img src="./docs/badges/guard-traps.svg" alt="Guard Traps 22/22" />
   <img src="./docs/badges/stateless.svg" alt="Zero-DB Stateless" />
 </p>
@@ -62,7 +62,7 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the complete architecture, 
 
 | Suite / Mode | Result | Recorded Metrics & Scope |
 | :--- | :--- | :--- |
-| **Typecheck, Lint & Unit Tests (`npm test`)** | **`19` suites, `111/111` passing** | `npx tsc --noEmit` (`0` errors), `npm run lint` (`0` errors, `0` warnings), and Vitest suite covering PII masking/fuzz (`32` vectors), index-mapped verifier/Unicode/numeric-comma torture, guards (`E05`/`E13`/`E15`/`E17`), fallback, Decision-2 & local auditor, thread engine, client reply merge, reducer, exports, and `/api/analyze` + `/api/audit`. |
+| **Typecheck, Lint & Unit Tests (`npm test`)** | **`19` suites, `116/116` passing** | `npx tsc --noEmit` (`0` errors), `npm run lint` (`0` errors, `0` warnings), and Vitest suite covering PII masking/fuzz (`32` vectors), index-mapped verifier/Unicode/numeric-comma torture, API key redaction, guards (`E05`/`E13`/`E15`/`E17`), fallback, Decision-2 & local auditor, thread engine, client reply merge, reducer, exports, and `/api/analyze` + `/api/audit`. |
 | **Core 12-Request Benchmark (`npm run eval`)** | **Fallback & Hybrid `0.0%` (`0/104`)** | Unconstrained baseline (Round 3 recorded): `22.1%` (`23/104`) false conf, `87.7%` (`71/81`) recall, `36.4%` (`8/22`) traps (`5616.80 ms`). Post-Path-A `fallback`: `0.0%` (`0/104`) false conf, `97.5%` (`79/81`) recall, `100.0%` (`22/22`) traps (`15.16 ms`). Post-Path-A `hybrid` (`gemini-3.5-flash-lite`, `minimal`): `0.0%` (`0/104`) false conf, `100.0%` (`81/81`) recall, `100.0%` (`22/22`) traps (`2576.04 ms`). |
 | **Auditor Stress Benchmark (`npm run eval:auditor`)** | **Local `100.0%` / Decision-2 `100.0%`** | Across `12` cases (`10` implicit traps, `15` explicit controls): `local_auditor` caught `10/10` (`100.0%`) traps with `15/15` (`100.0%`) retention (`0.26 ms`); `decision2_auditor` caught `10/10` (`100.0%`) traps with `15/15` (`100.0%`) retention (`548.16 ms` avg, `2018.95 ms` P95, `1014.8` avg input tokens, `1` timeout failover cleanly handled by local auditor). |
 | **Edge & Chaos Suite (`npm run eval:edge`, `eval:edge:local`)** | **`E01-E20` `0` misses (`0` false confirms)** | Post-Path-A `eval:edge:local`: `31/31` Bucket A, `5/5` traps + `5/5` controls Bucket B, `27/27` (`72/72` offsets) Bucket C, `19/19` Bucket D, Chaos `E20` `3.23 ms` (`278.7 ms` total). Live `eval:edge`: `31/31` Bucket A, Decision-2 `5/5` traps + `5/5` controls (`406 ms` avg, `427 ms` P95, `1296.2` avg tokens, `0` D2Failovers), `27/27` (`42/42` offsets) Bucket C, `19/19` Bucket D, Chaos `E20` `5.49 ms` (`1` Pass-1 extraction failover recovered cleanly locally). |
@@ -96,7 +96,7 @@ npm run preview:cf
 <details>
 <summary>Privacy &amp; Stateless Design (By Architecture)</summary>
 
-- **Zero Database & No-Log Policy:** BriefReady uses no backend database, user table, or server-side request logging. Client drafts live strictly in browser `localStorage`, optional temporary BYOK keys stay in `sessionStorage`, PII is masked locally (`maskPII`) before `/api/analyze` or `/api/audit`, and both Gemini routes call `interactions.create()` with `store: false`.
+- **Zero Database & No-Log Policy:** BriefReady uses no backend database, user table, or server-side request logging. Client drafts live strictly in browser `localStorage`, optional temporary BYOK keys stay in `sessionStorage`, PII is masked locally (`maskPII`) before `/api/analyze` or `/api/audit`, and `/api/analyze` calls `ai.interactions.create()` with `store: false`, while `/api/audit` defaults to `gemini-decision-2` via `ai.decisions.create()` (with optional `flash-lite` fallback calling `ai.interactions.create()`).
 
 </details>
 
@@ -116,7 +116,7 @@ npm run preview:cf
 <details>
 <summary>Bug Log, User Testing &amp; Documentation</summary>
 
-- **Bug Log & Verification:** Round 2 issues (`BUG-01` to `BUG-10`), closed Round 3 bugs (`BUG-11` to `BUG-15`), `5` Round 2 user testing walkthroughs, `5` practitioner consultations, and automated Round 3 verification are recorded in [docs/USER_TESTING.md](docs/USER_TESTING.md).
+- **Bug Log & Verification:** Round 2 issues (`BUG-01` to `BUG-10`), closed Round 3 bugs (`BUG-11` to `BUG-19`), `5` Round 2 user testing walkthroughs, `5` practitioner consultations, and automated Round 3 verification are recorded in [docs/USER_TESTING.md](docs/USER_TESTING.md).
 - **Documentation:**
   - [Architecture & Round 3 Specifications](docs/ARCHITECTURE.md)
   - [AI, Library & Tool Disclosures](docs/DISCLOSURES.md)

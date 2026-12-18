@@ -56,10 +56,66 @@ export interface SafetyGuardOptions {
   };
 }
 
-const CONTENT_DELIVERY_CUE_REGEX =
+export const CONTENT_DELIVERY_CUE_REGEX =
   /\b(?:copy|assets|content|screenshots|images)\b/i;
-const LAUNCH_DEADLINE_CUE_REGEX =
+export const LAUNCH_DEADLINE_CUE_REGEX =
   /\b(?:launch|go\s+live|go-live|deadline|due)\b/i;
+
+export function isInactiveItem(item: VerifiedItem): boolean {
+  return item.status === "na" || Boolean(item.isSuperseded);
+}
+
+export function isNegatedItem(item: VerifiedItem): boolean {
+  return (
+    item.polarity === "exclude" ||
+    item.flags.some((f) => f.startsWith("check_negation:"))
+  );
+}
+
+function hasFlagPrefix(
+  item: VerifiedItem,
+  prefixes: readonly string[]
+): boolean {
+  return item.flags.some((f) =>
+    prefixes.some((p) => (p.endsWith(":") ? f.startsWith(p) : f === p))
+  );
+}
+
+export function markSuperseded(
+  item: VerifiedItem,
+  byId: string
+): VerifiedItem {
+  return {
+    ...item,
+    preAuthorityStatus: item.preAuthorityStatus ?? item.status,
+    status: "na",
+    isSuperseded: true,
+    supersededByMessageId: byId,
+  };
+}
+
+function projectOrigSpan(
+  maskedStart: number,
+  maskedEnd: number,
+  replacements: readonly OffsetReplacement[],
+  originalText: string,
+  distilledSegments?: readonly DistilledSegmentMap[]
+): { origStart: number; origEnd: number } {
+  const mappedMask = mapMaskedSpanToOriginal(
+    maskedStart,
+    maskedEnd,
+    replacements,
+    distilledSegments ? undefined : originalText
+  );
+  return distilledSegments
+    ? mapDistilledSpanToOriginal(
+        mappedMask.origStart,
+        mappedMask.origEnd,
+        distilledSegments,
+        originalText
+      )
+    : mappedMask;
+}
 
 const FALLBACK_CONTRADICTION_FIELDS = new Set<FieldId>([
   "deadline",
@@ -377,23 +433,16 @@ function applyCapabilityContradictions(
       const audit = fields[fieldId];
       if (!audit || audit.status === "na") continue;
       for (const item of audit.items) {
-        if (item.status === "na" || item.isSuperseded) continue;
+        if (isInactiveItem(item)) continue;
         if (
-          item.flags.some(
-            (f) =>
-              f.startsWith("third_party_reference:") ||
-              f.startsWith("non_client_speaker:")
-          )
+          hasFlagPrefix(item, ["third_party_reference:", "non_client_speaker:"])
         ) {
           continue;
         }
         if (!cap.regex.test(item.value) && !cap.regex.test(item.evidenceSpan)) {
           continue;
         }
-        const isNegated =
-          item.polarity === "exclude" ||
-          item.flags.some((f) => f.startsWith("check_negation:"));
-        if (isNegated) {
+        if (isNegatedItem(item)) {
           negatedRefs.push({ fieldId, itemId: item.id });
         } else {
           positiveRefs.push({ fieldId, itemId: item.id });
@@ -451,7 +500,7 @@ function applyCapabilityContradictions(
   return fields;
 }
 
-export function detectContradictions(
+function detectContradictions(
   fieldId: FieldId,
   items: VerifiedItem[]
 ): VerifiedItem[] {
@@ -462,16 +511,14 @@ export function detectContradictions(
 
   const eligibleItems = items.filter(
     (item) =>
-      item.status !== "na" &&
-      !item.isSuperseded &&
+      !isInactiveItem(item) &&
       item.polarity !== "exclude" &&
-      !item.flags.some(
-        (f) =>
-          f.startsWith("third_party_reference:") ||
-          f.startsWith("check_negation:") ||
-          f.startsWith("vague_term:") ||
-          f.startsWith("non_client_speaker:")
-      )
+      !hasFlagPrefix(item, [
+        "third_party_reference:",
+        "check_negation:",
+        "vague_term:",
+        "non_client_speaker:",
+      ])
   );
   if (eligibleItems.length < 2) {
     return items;
@@ -653,10 +700,10 @@ export function applyThreadGovernanceToFields(
     let changed = false;
     const nextItems = audit.items.map((item) => {
       if (item.userEdited || item.auditorOverriddenByUser) return item;
-      if (item.isSuperseded || item.status === "na") return item;
+      if (isInactiveItem(item)) return item;
       const isNonClientBlocked =
         item.sourceRole !== "client" &&
-        item.flags.some((f) => f.startsWith("non_client_speaker:"));
+        hasFlagPrefix(item, ["non_client_speaker:"]);
       if (!isNonClientBlocked || !item.sourceMessageId) return item;
 
       const ncRank = turnRankById.get(item.sourceMessageId) ?? -1;
@@ -666,13 +713,7 @@ export function applyThreadGovernanceToFields(
       });
       if (!approver) return item;
       changed = true;
-      return {
-        ...item,
-        preAuthorityStatus: item.preAuthorityStatus ?? item.status,
-        status: "na" as const,
-        isSuperseded: true,
-        supersededByMessageId: approver.sourceMessageId,
-      };
+      return markSuperseded(item, approver.sourceMessageId!);
     });
 
     if (changed) {
@@ -692,15 +733,14 @@ export function applyThreadGovernanceToFields(
 
     const clientCandidates = audit.items.filter((item) => {
       if (item.userEdited || item.auditorOverriddenByUser) return false;
-      if (item.status === "na" || item.isSuperseded || item.polarity === "exclude") return false;
+      if (isInactiveItem(item) || item.polarity === "exclude") return false;
       if (item.sourceRole !== "client" || !item.sourceMessageId) return false;
-      return !item.flags.some(
-        (f) =>
-          f.startsWith("third_party_reference:") ||
-          f.startsWith("check_negation:") ||
-          f.startsWith("non_client_speaker:") ||
-          f === "causal_schedule_conflict"
-      );
+      return !hasFlagPrefix(item, [
+        "third_party_reference:",
+        "check_negation:",
+        "non_client_speaker:",
+        "causal_schedule_conflict",
+      ]);
     });
 
     const cleanNewestCandidates = clientCandidates.filter(
@@ -728,6 +768,7 @@ export function applyThreadGovernanceToFields(
       latestItems.map((i) => i.value.trim().toLowerCase())
     );
 
+    const eligibleIds = new Set(clientCandidates.map((i) => i.id));
     const hasEarlierDistinct = clientCandidates.some((item) => {
       const rank = turnRankById.get(item.sourceMessageId!) ?? -1;
       return (
@@ -738,32 +779,13 @@ export function applyThreadGovernanceToFields(
     if (!hasEarlierDistinct) continue;
 
     const updatedItems = audit.items.map((item) => {
-      if (item.userEdited || item.auditorOverriddenByUser) return item;
-      if (item.sourceRole !== "client" || !item.sourceMessageId) return item;
-      if (item.status === "na" || item.isSuperseded || item.polarity === "exclude") return item;
-      if (
-        item.flags.some(
-          (f) =>
-            f.startsWith("third_party_reference:") ||
-            f.startsWith("check_negation:") ||
-            f.startsWith("non_client_speaker:") ||
-            f === "causal_schedule_conflict"
-        )
-      ) {
-        return item;
-      }
-      const rank = turnRankById.get(item.sourceMessageId) ?? -1;
+      if (!eligibleIds.has(item.id)) return item;
+      const rank = turnRankById.get(item.sourceMessageId!) ?? -1;
       if (
         rank < maxTurnRank &&
         !latestNormalizedValues.has(item.value.trim().toLowerCase())
       ) {
-        return {
-          ...item,
-          preAuthorityStatus: item.preAuthorityStatus ?? item.status,
-          status: "na" as const,
-          isSuperseded: true,
-          supersededByMessageId: maxTurnId,
-        };
+        return markSuperseded(item, maxTurnId);
       }
       return item;
     });
@@ -789,23 +811,21 @@ export function applyThreadGovernanceToFields(
     if (!audit || audit.status === "na") continue;
     for (const item of audit.items) {
       if (item.userEdited || item.auditorOverriddenByUser) continue;
-      if (item.status === "na" || item.isSuperseded) continue;
+      if (isInactiveItem(item)) continue;
       if (item.sourceRole !== "client" || !item.sourceMessageId) continue;
       if (
-        item.flags.some(
-          (f) =>
-            f.startsWith("third_party_reference:") ||
-            f.startsWith("non_client_speaker:")
-        )
+        hasFlagPrefix(item, ["third_party_reference:", "non_client_speaker:"])
       ) {
         continue;
       }
       const turnRank = turnRankById.get(item.sourceMessageId);
       if (turnRank === undefined) continue;
-      const isNegated =
-        item.polarity === "exclude" ||
-        item.flags.some((f) => f.startsWith("check_negation:"));
-      scopeEntries.push({ fieldId, item, turnRank, isNegated });
+      scopeEntries.push({
+        fieldId,
+        item,
+        turnRank,
+        isNegated: isNegatedItem(item),
+      });
     }
   }
 
@@ -843,13 +863,7 @@ export function applyThreadGovernanceToFields(
         const key = `${fieldId}:${item.id}`;
         if (!targetIdSet.has(key)) return item;
         changed = true;
-        return {
-          ...item,
-          preAuthorityStatus: item.preAuthorityStatus ?? item.status,
-          status: "na" as const,
-          isSuperseded: true,
-          supersededByMessageId: supersededByMap.get(key),
-        };
+        return markSuperseded(item, supersededByMap.get(key)!);
       });
       if (changed) {
         authorityFields[fieldId] = {
@@ -915,22 +929,14 @@ export function evaluateSafetyGuards(
   const isThreadMode = Boolean(
     options?.thread?.isThread && options.thread.turns.length > 0
   );
-  const projectOrigStart = (maskedStart: number, maskedEnd: number) => {
-    const mappedMask = mapMaskedSpanToOriginal(
+  const projectOrigStart = (maskedStart: number, maskedEnd: number) =>
+    projectOrigSpan(
       maskedStart,
       maskedEnd,
       replacements,
-      options?.distilledSegments ? undefined : originalText
+      originalText,
+      options?.distilledSegments
     );
-    return options?.distilledSegments
-      ? mapDistilledSpanToOriginal(
-          mappedMask.origStart,
-          mappedMask.origEnd,
-          options.distilledSegments,
-          originalText
-        )
-      : mappedMask;
-  };
 
   rawItems.forEach((raw, idx) => {
     let match =
@@ -1181,7 +1187,7 @@ export function evaluateSafetyGuards(
   return governedFields;
 }
 
-export function applyCausalAssetLaunchConflicts(
+function applyCausalAssetLaunchConflicts(
   originalText: string,
   maskedText: string,
   replacements: readonly OffsetReplacement[],
@@ -1194,10 +1200,14 @@ export function applyCausalAssetLaunchConflicts(
   );
   if (dateHints.length === 0) return fields;
 
+  const quarantinedRanges = findQuarantinedInjectionRanges(maskedText);
   const assetHints: Array<{ hint: ScanHint; clause: string }> = [];
   const launchHints: Array<{ hint: ScanHint; clause: string }> = [];
 
   for (const hint of dateHints) {
+    if (overlapsQuarantinedRange(hint.start, hint.end, quarantinedRanges)) {
+      continue;
+    }
     const clause = sliceContextClause(maskedText, hint.start, hint.end);
     if (findPromptInjectionMatches(clause).length > 0) continue;
     if (findThirdPartyMatches(clause).length > 0) continue;
@@ -1226,8 +1236,10 @@ export function applyCausalAssetLaunchConflicts(
   }> = [];
 
   for (const item of deadlineAudit.items) {
-    if (item.status === "na" || item.polarity === "exclude") continue;
-    if (item.flags.some((f) => f.startsWith("third_party_reference:"))) {
+    if (isInactiveItem(item) || item.polarity === "exclude") continue;
+    if (
+      hasFlagPrefix(item, ["third_party_reference:", "non_client_speaker:"])
+    ) {
       continue;
     }
     const matchingHint = launchHints.find(
@@ -1307,20 +1319,13 @@ export function applyCausalAssetLaunchConflicts(
     );
     if (alreadyInDeadline) continue;
 
-    const mappedCausal = mapMaskedSpanToOriginal(
+    const { origStart, origEnd } = projectOrigSpan(
       entry.hint.start,
       entry.hint.end,
       replacements,
-      options?.distilledSegments ? undefined : originalText
+      originalText,
+      options?.distilledSegments
     );
-    const { origStart, origEnd } = options?.distilledSegments
-      ? mapDistilledSpanToOriginal(
-          mappedCausal.origStart,
-          mappedCausal.origEnd,
-          options.distilledSegments,
-          originalText
-        )
-      : mappedCausal;
 
     nextDeadlineItems.push({
       id: `causal_asset_${nextDeadlineItems.length + 1}`,

@@ -1112,7 +1112,7 @@ async function runStageSmoke(stageUrl: string): Promise<void> {
   const r400 = await fetch(`${base}/api/analyze`, {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ text: "asdf qwer zxcv" }),
+    body: JSON.stringify({ maskedText: "asdf qwer zxcv" }),
   });
   console.log(`POST /api/analyze (gibberish): HTTP ${r400.status}`);
 
@@ -1121,7 +1121,7 @@ async function runStageSmoke(stageUrl: string): Promise<void> {
   const rAnalyze = await fetch(`${base}/api/analyze`, {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ text: sample }),
+    body: JSON.stringify({ maskedText: sample }),
   });
   console.log(`POST /api/analyze (clean): HTTP ${rAnalyze.status}`);
 

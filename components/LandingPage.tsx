@@ -5,7 +5,6 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { AlertTriangle, ArrowRight, Lock, Moon, Sun } from "lucide-react";
 import { SAMPLE_REQUESTS, type SampleRequest } from "@/lib/rules/samples";
-import { maskPII } from "@/lib/engine/masker";
 import { detectNonProjectInput } from "@/lib/engine/inputQuality";
 import { MAX_REQUEST_CHARS, MAX_THREAD_CHARS } from "@/lib/engine/analyzeClient";
 import { parseMessageThread } from "@/lib/engine/threadParser";
@@ -13,6 +12,10 @@ import { useBriefReadyTheme } from "@/lib/theme";
 import { IntroLoader } from "@/components/IntroLoader";
 import { ParallaxRidges } from "@/components/ParallaxRidges";
 import { PipelineOverview } from "@/components/PipelineOverview";
+import {
+  formatSampleChipLabel,
+  summarizePiiCounts,
+} from "@/components/uiHelpers";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 
@@ -39,7 +42,7 @@ function buildBakerySliceLabel(phrase: string): string {
   return `slice[${start}..${start + phrase.length}]: "${phrase}"`;
 }
 
-const BAKERY_CLAUSSES: Record<string, BakeryClauseDemo> = {
+const BAKERY_CLAUSES: Record<string, BakeryClauseDemo> = {
   modern: {
     id: "modern",
     fieldLabel: "Design References",
@@ -92,25 +95,65 @@ const BAKERY_CLAUSSES: Record<string, BakeryClauseDemo> = {
   },
 };
 
-function summarizePiiPreview(text: string): string {
-  if (!text.trim()) return "0 PII";
-  const counts = { EMAIL: 0, PHONE: 0, URL: 0 };
-  for (const r of maskPII(text).replacements) {
-    counts[r.type] += 1;
-  }
-  const parts: string[] = [];
-  if (counts.EMAIL > 0) {
-    parts.push(`${counts.EMAIL} email${counts.EMAIL > 1 ? "s" : ""}`);
-  }
-  if (counts.PHONE > 0) {
-    parts.push(`${counts.PHONE} phone${counts.PHONE > 1 ? "s" : ""}`);
-  }
-  if (counts.URL > 0) {
-    parts.push(`${counts.URL} URL${counts.URL > 1 ? "s" : ""}`);
-  }
-  if (parts.length === 0) return "0 PII";
-  return `${parts.join(", ")} will be masked locally`;
+function DemoClauseButton({
+  clauseKey,
+  label,
+  tone,
+  activeKey,
+  onSelect,
+}: {
+  clauseKey: string;
+  label: string;
+  tone: "confirmed" | "unclear";
+  activeKey: string;
+  onSelect: (key: string) => void;
+}) {
+  const isActive = activeKey === clauseKey;
+  const toneCls =
+    tone === "confirmed"
+      ? "underline decoration-[2px] decoration-[#2B7A58] underline-offset-[5px] hover:bg-[#2B7A58]/10 dark:decoration-[#59C39F] dark:hover:bg-[#59C39F]/16"
+      : "underline decoration-wavy decoration-[1.5px] decoration-[#9E6118] underline-offset-[5px] hover:bg-[#F4E9D8]/85 dark:decoration-[#E0A055] dark:hover:bg-[#E0A055]/18";
+  const activeCls = isActive
+    ? tone === "confirmed"
+      ? "bg-[#E3F2EA] ring-1 ring-[#2B7A58]/35 dark:bg-[#59C39F]/20"
+      : "bg-[#F3E5D0] ring-1 ring-[#9E6118]/30 dark:bg-[#E0A055]/22"
+    : "";
+
+  return (
+    <button
+      type="button"
+      onClick={() => onSelect(clauseKey)}
+      className={`mark-clone inline cursor-pointer rounded-[2px] py-0.5 text-left ${toneCls} ${activeCls}`}
+    >
+      {label}
+    </button>
+  );
 }
+
+const CONTRAST_ROWS: ReadonlyArray<{
+  label: string;
+  generic: string;
+  metric?: string;
+  rest: string;
+}> = [
+  {
+    label: "Unstated scope",
+    generic: "Fills gaps silently and invents deliverables when prompt feels thin.",
+    metric: "0.0%",
+    rest: "false confirmations (0/104 across 12 eval requests) via exact slice verification.",
+  },
+  {
+    label: "Client privacy",
+    generic: "Sends pasted emails, phone numbers, and client URLs raw to the model.",
+    rest: "Deterministic local PII masking before upload; zero server storage or logs.",
+  },
+  {
+    label: "Traps & outages",
+    generic: 'Turns competitor pricing or "no blog yet" into real scope; stalls offline.',
+    metric: "100.0%",
+    rest: "guard trap block rate (22/22) and local rule-only fallback under 20 ms.",
+  },
+];
 
 export function LandingPage() {
   const router = useRouter();
@@ -123,7 +166,7 @@ export function LandingPage() {
   const composerRef = React.useRef<HTMLElement>(null);
 
   const piiSummary = React.useMemo(
-    () => summarizePiiPreview(requestText),
+    () => summarizePiiCounts(requestText).landingLabel,
     [requestText]
   );
 
@@ -174,7 +217,7 @@ export function LandingPage() {
     router.push("/workspace");
   };
 
-  const activeDemo = BAKERY_CLAUSSES[activeDemoKey] ?? BAKERY_CLAUSSES.modern;
+  const activeDemo = BAKERY_CLAUSES[activeDemoKey] ?? BAKERY_CLAUSES.modern;
 
   return (
     <div className="flex min-h-screen flex-col text-foreground">
@@ -317,14 +360,7 @@ export function LandingPage() {
                   onClick={() => handleLoadSample(sample)}
                   className="tactile-press h-7 rounded-full border-border bg-secondary/50 px-3 text-[11px] font-medium shadow-none hover:bg-secondary"
                 >
-                  Sample {idx + 1}:{" "}
-                  {sample.id === "R11"
-                    ? "Vague (R11)"
-                    : sample.id === "R09"
-                      ? "Realistic + Traps (R09)"
-                      : sample.id === "R04"
-                        ? "Detailed (R04)"
-                        : "Multi-Turn Thread (R3)"}
+                  {formatSampleChipLabel(sample, idx)}
                 </Button>
               ))}
             </div>
@@ -385,69 +421,49 @@ export function LandingPage() {
 
                 <div className="font-sans text-[15px] leading-[1.85] text-foreground sm:text-[16px]">
                   <span>Hi, I need a </span>
-                  <button
-                    type="button"
-                    onClick={() => setActiveDemoKey("modern")}
-                    className={`mark-clone inline cursor-pointer rounded-[2px] py-0.5 text-left underline decoration-wavy decoration-[1.5px] decoration-[#9E6118] underline-offset-[5px] hover:bg-[#F4E9D8]/85 dark:decoration-[#E0A055] dark:hover:bg-[#E0A055]/18 ${
-                      activeDemoKey === "modern"
-                        ? "bg-[#F3E5D0] ring-1 ring-[#9E6118]/30 dark:bg-[#E0A055]/22"
-                        : ""
-                    }`}
-                  >
-                    modern
-                  </button>
+                  <DemoClauseButton
+                    clauseKey="modern"
+                    label="modern"
+                    tone="unclear"
+                    activeKey={activeDemoKey}
+                    onSelect={setActiveDemoKey}
+                  />
                   <span> website for my bakery.</span>
                   <br />
                   <span>We want </span>
-                  <button
-                    type="button"
-                    onClick={() => setActiveDemoKey("pages")}
-                    className={`mark-clone inline cursor-pointer rounded-[2px] py-0.5 text-left underline decoration-[2px] decoration-[#2B7A58] underline-offset-[5px] hover:bg-[#2B7A58]/10 dark:decoration-[#59C39F] dark:hover:bg-[#59C39F]/16 ${
-                      activeDemoKey === "pages"
-                        ? "bg-[#E3F2EA] ring-1 ring-[#2B7A58]/35 dark:bg-[#59C39F]/20"
-                        : ""
-                    }`}
-                  >
-                    5 pages
-                  </button>
+                  <DemoClauseButton
+                    clauseKey="pages"
+                    label="5 pages"
+                    tone="confirmed"
+                    activeKey={activeDemoKey}
+                    onSelect={setActiveDemoKey}
+                  />
                   <span> and it should be </span>
-                  <button
-                    type="button"
-                    onClick={() => setActiveDemoKey("deadline")}
-                    className={`mark-clone inline cursor-pointer rounded-[2px] py-0.5 text-left underline decoration-[2px] decoration-[#2B7A58] underline-offset-[5px] hover:bg-[#2B7A58]/10 dark:decoration-[#59C39F] dark:hover:bg-[#59C39F]/16 ${
-                      activeDemoKey === "deadline"
-                        ? "bg-[#E3F2EA] ring-1 ring-[#2B7A58]/35 dark:bg-[#59C39F]/20"
-                        : ""
-                    }`}
-                  >
-                    live by 10 May
-                  </button>
+                  <DemoClauseButton
+                    clauseKey="deadline"
+                    label="live by 10 May"
+                    tone="confirmed"
+                    activeKey={activeDemoKey}
+                    onSelect={setActiveDemoKey}
+                  />
                   <span>.</span>
                   <br />
-                  <button
-                    type="button"
-                    onClick={() => setActiveDemoKey("blog")}
-                    className={`mark-clone inline cursor-pointer rounded-[2px] py-0.5 text-left underline decoration-wavy decoration-[1.5px] decoration-[#9E6118] underline-offset-[5px] hover:bg-[#F4E9D8]/85 dark:decoration-[#E0A055] dark:hover:bg-[#E0A055]/18 ${
-                      activeDemoKey === "blog"
-                        ? "bg-[#F3E5D0] ring-1 ring-[#9E6118]/30 dark:bg-[#E0A055]/22"
-                        : ""
-                    }`}
-                  >
-                    We don&apos;t need a blog yet
-                  </button>
+                  <DemoClauseButton
+                    clauseKey="blog"
+                    label="We don't need a blog yet"
+                    tone="unclear"
+                    activeKey={activeDemoKey}
+                    onSelect={setActiveDemoKey}
+                  />
                   <span>.</span>
                   <br />
-                  <button
-                    type="button"
-                    onClick={() => setActiveDemoKey("budget")}
-                    className={`mark-clone inline cursor-pointer rounded-[2px] py-0.5 text-left underline decoration-wavy decoration-[1.5px] decoration-[#9E6118] underline-offset-[5px] hover:bg-[#F4E9D8]/85 dark:decoration-[#E0A055] dark:hover:bg-[#E0A055]/18 ${
-                      activeDemoKey === "budget"
-                        ? "bg-[#F3E5D0] ring-1 ring-[#9E6118]/30 dark:bg-[#E0A055]/22"
-                        : ""
-                    }`}
-                  >
-                    Budget is flexible
-                  </button>
+                  <DemoClauseButton
+                    clauseKey="budget"
+                    label="Budget is flexible"
+                    tone="unclear"
+                    activeKey={activeDemoKey}
+                    onSelect={setActiveDemoKey}
+                  />
                   <span>, we can talk.</span>
                 </div>
 
@@ -494,53 +510,26 @@ export function LandingPage() {
                 </div>
 
                 <div className="divide-y divide-border text-xs leading-relaxed">
-                  <div className="grid grid-cols-12 gap-3 px-4 py-4">
-                    <div className="col-span-3 font-medium text-foreground">
-                      Unstated scope
+                  {CONTRAST_ROWS.map((row) => (
+                    <div key={row.label} className="grid grid-cols-12 gap-3 px-4 py-4">
+                      <div className="col-span-3 font-medium text-foreground">
+                        {row.label}
+                      </div>
+                      <div className="col-span-4 text-muted-foreground">
+                        {row.generic}
+                      </div>
+                      <div className="col-span-5 text-foreground">
+                        {row.metric ? (
+                          <>
+                            <span className="font-mono font-semibold text-[#2B7A58] dark:text-[#59C39F]">
+                              {row.metric}
+                            </span>{" "}
+                          </>
+                        ) : null}
+                        {row.rest}
+                      </div>
                     </div>
-                    <div className="col-span-4 text-muted-foreground">
-                      Fills gaps silently and invents deliverables when prompt
-                      feels thin.
-                    </div>
-                    <div className="col-span-5 text-foreground">
-                      <span className="font-mono font-semibold text-[#2B7A58] dark:text-[#59C39F]">
-                        0.0%
-                      </span>{" "}
-                      false confirmations (0/104 across 12 eval requests) via
-                      exact slice verification.
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-12 gap-3 px-4 py-4">
-                    <div className="col-span-3 font-medium text-foreground">
-                      Client privacy
-                    </div>
-                    <div className="col-span-4 text-muted-foreground">
-                      Sends pasted emails, phone numbers, and client URLs raw to
-                      the model.
-                    </div>
-                    <div className="col-span-5 text-foreground">
-                      Deterministic local PII masking before upload; zero server
-                      storage or logs.
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-12 gap-3 px-4 py-4">
-                    <div className="col-span-3 font-medium text-foreground">
-                      Traps &amp; outages
-                    </div>
-                    <div className="col-span-4 text-muted-foreground">
-                      Turns competitor pricing or &quot;no blog yet&quot; into
-                      real scope; stalls offline.
-                    </div>
-                    <div className="col-span-5 text-foreground">
-                      <span className="font-mono font-semibold text-[#2B7A58] dark:text-[#59C39F]">
-                        100.0%
-                      </span>{" "}
-                      guard trap block rate (22/22) and local rule-only fallback
-                      under 20 ms.
-                    </div>
-                  </div>
+                  ))}
                 </div>
               </div>
             </div>

@@ -8,7 +8,7 @@ export interface GapChipDefinition {
   question: string;
 }
 
-export const GAP_CHIP_CATALOG: readonly GapChipDefinition[] = [
+const GAP_CHIP_CATALOG: readonly GapChipDefinition[] = [
   {
     id: "hosting_dns",
     label: "Hosting / DNS",

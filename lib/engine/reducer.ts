@@ -21,6 +21,7 @@ import {
 } from "@/lib/engine/guards";
 import { isAuditableItem } from "@/lib/engine/auditor";
 import { isUsableQuestion } from "@/lib/engine/questions";
+import { filterFieldsForM1Coverage } from "@/lib/engine/replyMerge";
 import {
   distillThreadForAnalysis,
   mapOriginalSpanToDistilled,
@@ -103,7 +104,12 @@ export type WorkspaceAction =
   | { type: "ADD_GAP_QUESTION"; chipId: string; fieldId: FieldId; text: string }
   | { type: "TOGGLE_QUESTION"; id: string }
   | { type: "EDIT_QUESTION"; id: string; text: string }
-  | { type: "REORDER_QUESTION"; id: string; direction: "up" | "down" }
+  | {
+      type: "REORDER_QUESTION";
+      id: string;
+      direction: "up" | "down";
+      targetId?: string;
+    }
   | { type: "ADD_CUSTOM_QUESTION"; text: string; fieldId?: FieldId }
   | { type: "FOCUS_QUESTION_FOR_ITEM"; fieldId: FieldId; itemId: string }
   | {
@@ -210,8 +216,9 @@ function recountAuditorSummary(
   let downgradedCount = 0;
   let keptCount = 0;
   for (const fieldId of FIELD_IDS) {
+    if (fields[fieldId].status === "na") continue;
     for (const item of fields[fieldId].items) {
-      if (item.isSuperseded) continue;
+      if (item.isSuperseded || item.status === "na") continue;
       if (item.auditorVerdict === "downgrade") {
         downgradedCount += 1;
       } else if (item.auditorVerdict === "keep") {
@@ -227,27 +234,26 @@ function recountAuditorSummary(
   };
 }
 
-function filterFieldsForM1Coverage(
-  fields: Record<FieldId, FieldAudit>
+function replaceFieldItems(
+  fields: Record<FieldId, FieldAudit>,
+  fieldId: FieldId,
+  nextItems: VerifiedItem[]
 ): Record<FieldId, FieldAudit> {
-  const out = {} as Record<FieldId, FieldAudit>;
-  for (const fieldId of FIELD_IDS) {
-    const audit = fields[fieldId];
-    out[fieldId] = {
+  return {
+    ...fields,
+    [fieldId]: {
       fieldId,
-      status: audit.status,
-      items: audit.items.filter(
-        (i) => !i.sourceMessageId || !/^M([2-9]|\d{2,})$/.test(i.sourceMessageId)
-      ),
-    };
-  }
-  return out;
+      status: deriveFieldStatus(nextItems),
+      items: nextItems,
+    },
+  };
 }
 
 function recomputeAfterFieldChange(
   state: WorkspaceState,
   nextFields: Record<FieldId, FieldAudit>,
-  extra?: Partial<WorkspaceState>
+  extra?: Partial<WorkspaceState>,
+  analysisPatch?: Partial<BriefAnalysis>
 ): WorkspaceState {
   if (!state.analysis) return state;
   const { readinessScore, weightedEarned, weightedTotal } =
@@ -261,18 +267,23 @@ function recomputeAfterFieldChange(
     state.analysis.originalText,
     collectVerifiedOriginalRanges(coverageFields)
   );
+  const nextAuditor = state.analysis.auditor
+    ? recountAuditorSummary(nextFields, state.analysis.auditor)
+    : undefined;
 
   return {
     ...state,
     ...extra,
     analysis: {
       ...state.analysis,
+      ...analysisPatch,
       fields: nextFields,
       readinessScore,
       weightedEarned,
       weightedTotal,
       questions: nextQuestions,
       uncoveredSentences,
+      ...(nextAuditor ? { auditor: nextAuditor } : {}),
     },
   };
 }
@@ -283,18 +294,13 @@ function updateItemInField(
   itemId: string,
   updater: (item: VerifiedItem) => VerifiedItem
 ): Record<FieldId, FieldAudit> {
-  const current = fields[fieldId];
-  const nextItems = current.items.map((item) =>
-    item.id === itemId ? updater(item) : item
+  return replaceFieldItems(
+    fields,
+    fieldId,
+    fields[fieldId].items.map((item) =>
+      item.id === itemId ? updater(item) : item
+    )
   );
-  return {
-    ...fields,
-    [fieldId]: {
-      fieldId,
-      status: deriveFieldStatus(nextItems),
-      items: nextItems,
-    },
-  };
 }
 
 export function briefReducer(
@@ -391,23 +397,12 @@ export function briefReducer(
         return item;
       });
 
-      const nextFields = {
-        ...state.analysis.fields,
-        [action.fieldId]: {
-          fieldId: action.fieldId,
-          status: deriveFieldStatus(nextItems),
-          items: nextItems,
-        },
-      };
-      const updated = recomputeAfterFieldChange(state, nextFields);
-      if (!updated.analysis?.auditor) return updated;
-      return {
-        ...updated,
-        analysis: {
-          ...updated.analysis,
-          auditor: recountAuditorSummary(nextFields, updated.analysis.auditor),
-        },
-      };
+      const nextFields = replaceFieldItems(
+        state.analysis.fields,
+        action.fieldId,
+        nextItems
+      );
+      return recomputeAfterFieldChange(state, nextFields);
     }
 
     case "DISMISS_ITEM": {
@@ -426,10 +421,11 @@ export function briefReducer(
           nextItems = nextItems.map((item) => {
             if (item.status !== "contradiction") return item;
             const cleanedFlags = item.flags.filter(
-              (f) => f !== "conflicting_values"
+              (f) =>
+                f !== "conflicting_values" && f !== "causal_schedule_conflict"
             );
             const restoredStatus =
-              cleanedFlags.length > 0 || item.polarity === "exclude"
+              hasSafetyFlags(cleanedFlags) || item.polarity === "exclude"
                 ? ("unclear" as const)
                 : ("confirmed" as const);
             return {
@@ -441,14 +437,11 @@ export function briefReducer(
         }
       }
 
-      const nextFields = {
-        ...state.analysis.fields,
-        [action.fieldId]: {
-          fieldId: action.fieldId,
-          status: deriveFieldStatus(nextItems),
-          items: nextItems,
-        },
-      };
+      const nextFields = replaceFieldItems(
+        state.analysis.fields,
+        action.fieldId,
+        nextItems
+      );
       return recomputeAfterFieldChange(state, nextFields);
     }
 
@@ -612,18 +605,15 @@ export function briefReducer(
             isOutOfScope: false,
           };
 
-      const nextItems = existingManual
+      const manualNextItems = existingManual
         ? current.items.map((i) => (i.id === existingManual.id ? manualItem : i))
         : [...current.items, manualItem];
 
-      const nextFields = {
-        ...state.analysis.fields,
-        [action.fieldId]: {
-          fieldId: action.fieldId,
-          status: deriveFieldStatus(nextItems),
-          items: nextItems,
-        },
-      };
+      const nextFields = replaceFieldItems(
+        state.analysis.fields,
+        action.fieldId,
+        manualNextItems
+      );
       return recomputeAfterFieldChange(state, nextFields);
     }
 
@@ -658,8 +648,19 @@ export function briefReducer(
       const questions = [...state.analysis.questions];
       const index = questions.findIndex((q) => q.id === action.id);
       if (index === -1) return state;
-      const targetIndex = action.direction === "up" ? index - 1 : index + 1;
-      if (targetIndex < 0 || targetIndex >= questions.length) return state;
+      let targetIndex = action.direction === "up" ? index - 1 : index + 1;
+      if (action.targetId) {
+        const resolved = questions.findIndex((q) => q.id === action.targetId);
+        if (resolved === -1) return state;
+        targetIndex = resolved;
+      }
+      if (
+        targetIndex < 0 ||
+        targetIndex >= questions.length ||
+        targetIndex === index
+      ) {
+        return state;
+      }
 
       const [moved] = questions.splice(index, 1);
       questions.splice(targetIndex, 0, moved);
@@ -900,15 +901,11 @@ export function briefReducer(
                 }
               : {}),
       };
-      const nextItems = [...current.items, promotedItem];
-      const nextFields = {
-        ...state.analysis.fields,
-        [action.fieldId]: {
-          fieldId: action.fieldId,
-          status: deriveFieldStatus(nextItems),
-          items: nextItems,
-        },
-      };
+      const nextFields = replaceFieldItems(
+        state.analysis.fields,
+        action.fieldId,
+        [...current.items, promotedItem]
+      );
       return recomputeAfterFieldChange(state, nextFields, {
         activeItemId: itemId,
       });
@@ -993,6 +990,7 @@ export function briefReducer(
           auditor: {
             status: action.status,
             source: action.source ?? prev?.source,
+            backend: prev?.backend,
             checkedCount: prev?.checkedCount ?? 0,
             downgradedCount: prev?.downgradedCount ?? 0,
             keptCount: prev?.keptCount ?? 0,
@@ -1151,23 +1149,12 @@ export function briefReducer(
 
       if (!changed) return state;
 
-      const nextFields = {
-        ...state.analysis.fields,
-        [action.fieldId]: {
-          fieldId: action.fieldId,
-          status: deriveFieldStatus(nextItems),
-          items: nextItems,
-        },
-      };
-      const updated = recomputeAfterFieldChange(state, nextFields);
-      if (!updated.analysis) return updated;
-      return {
-        ...updated,
-        analysis: {
-          ...updated.analysis,
-          auditor: recountAuditorSummary(nextFields, updated.analysis.auditor),
-        },
-      };
+      const nextFields = replaceFieldItems(
+        state.analysis.fields,
+        action.fieldId,
+        nextItems
+      );
+      return recomputeAfterFieldChange(state, nextFields);
     }
 
     case "UPDATE_SPEAKER_ROLE": {
@@ -1203,24 +1190,13 @@ export function briefReducer(
         state.analysis.mode
       );
 
-      const updated = recomputeAfterFieldChange(state, governedFields);
-      if (!updated.analysis) return updated;
-
-      return {
-        ...updated,
-        analysis: {
-          ...updated.analysis,
-          thread: {
-            ...updated.analysis.thread!,
-            turns: nextTurns,
-            speakers: Array.from(speakerMap.values()),
-          },
-          auditor: recountAuditorSummary(
-            governedFields,
-            updated.analysis.auditor
-          ),
+      return recomputeAfterFieldChange(state, governedFields, undefined, {
+        thread: {
+          ...state.analysis.thread,
+          turns: nextTurns,
+          speakers: Array.from(speakerMap.values()),
         },
-      };
+      });
     }
 
     case "APPLY_REPLY_MERGE": {

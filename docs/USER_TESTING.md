@@ -51,7 +51,7 @@ Team: AXILLA | Events: TryHackingMe Round 2 (10-13 Dec 2026) & Round 3 (16-19 De
 
 ## 6. Round 3 Verification & Bug Closure Log (17 Dec 2026)
 
-### Round 2 Quirk Closures & Round 3 Bugs Fixed (`BUG-11` to `BUG-15`)
+### Round 2 Quirk Closures & Round 3 Bugs Fixed (`BUG-11` to `BUG-19`)
 
 | ID | Area | Symptom / Defect Found | Root Cause & Resolution |
 | :--- | :--- | :--- | :--- |
@@ -67,7 +67,7 @@ Team: AXILLA | Events: TryHackingMe Round 2 (10-13 Dec 2026) & Round 3 (16-19 De
 
 ### Automated End-to-End Round 3 & Path A Verification Summary
 
-- **Unit, Type & Build Gate:** `npx tsc --noEmit` (`0` errors), `npm run lint` (`0` errors, `0` warnings), `vitest run` (`19` suites, `111/111` passing tests including `decision2.test.ts` and `invariants.test.ts`), and `next build` (`16.4.6` Turbopack clean).
+- **Unit, Type & Build Gate:** `npx tsc --noEmit` (`0` errors), `npm run lint` (`0` errors, `0` warnings), `vitest run` (`19` suites, `116/116` passing tests including `decision2.test.ts` and `invariants.test.ts`), and `next build` (`16.4.6` Turbopack clean).
 - **Benchmark Suites:** Verified `eval` (`0.0%` false confirmations in Fallback and Hybrid; `100.0%` traps blocked), `eval:auditor` (`100.0%` local / `100.0%` Decision-2 catch; `100.0%` explicit retention), `eval:edge:local` (`278.7 ms`, `0` misses across `E01-E20`), `eval:edge` (`0` misses, `0` false confirmations, `5/5` Decision-2 traps & `5/5` controls at `406 ms` avg / `427 ms` P95, `0` Decision-2 failovers), plus Round 3 baseline `eval:threads` and `eval:merge` runs.
 - **Headless Playwright Walkthroughs (`1440x900` desktop & `390x844` mobile, `0` console/page errors, `overflowX: false`):**
   - **Thread Engine Walkthrough:** Loaded `Sample 4: Multi-Turn Thread` on `/workspace` -> verified `Priya: Client (6)` and `Dev: Freelancer (3)` role pills, cycled `Dev` (`Freelancer -> Unknown -> Client -> Freelancer`), verified turn provenance tags (`T5`/`T6`), `Superseded by T6` indicator, Pass-2 Auditor badge, and `/` landing Sample 4 thread counter (`Thread: 9 turns, 2 speakers`).

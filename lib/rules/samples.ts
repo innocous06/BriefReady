@@ -63,7 +63,7 @@ export const SAMPLE_REQUESTS: readonly SampleRequest[] = [
   },
 ] as const;
 
-export const SAMPLE_CLIENT_REPLIES: Readonly<
+const SAMPLE_CLIENT_REPLIES: Readonly<
   Record<SampleRequest["id"] | "DEFAULT", string>
 > = {
   R09: [

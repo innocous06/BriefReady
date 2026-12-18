@@ -103,6 +103,69 @@ const LOCAL_TAG_CLASS =
 const EDGE_TAG_CLASS =
   "border-[#9E6118]/30 bg-[#F4E9D8] text-[#7D490D] dark:border-[#E0A055]/35 dark:bg-[#E0A055]/16 dark:text-[#E9B472]";
 
+function CheckpointConnectors({
+  idx,
+  isLast,
+  nextStep,
+}: {
+  idx: number;
+  isLast: boolean;
+  nextStep: string | null;
+}) {
+  if (isLast) return null;
+  const specs: Array<{
+    show: boolean;
+    cls: string;
+    icon: React.ReactNode;
+    label?: string;
+  }> = [
+    {
+      show: true,
+      cls: "-bottom-[10px] left-1/2 flex size-6 -translate-x-1/2 translate-y-1/2 md:hidden",
+      icon: <ArrowDown className="size-3" />,
+    },
+    {
+      show: idx % 2 === 0,
+      cls: "top-1/2 -right-[10px] hidden size-6 translate-x-1/2 -translate-y-1/2 md:flex lg:hidden",
+      icon: <ArrowRight className="size-3" />,
+    },
+    {
+      show: idx % 2 === 1 && Boolean(nextStep),
+      cls: "-bottom-[10px] left-1/2 hidden -translate-x-1/2 translate-y-1/2 gap-1 px-2.5 py-0.5 font-mono text-[9px] font-semibold md:inline-flex lg:hidden",
+      icon: <CornerDownLeft className="size-2.5" />,
+      label: `step ${nextStep}`,
+    },
+    {
+      show: idx % 3 !== 2,
+      cls: "top-1/2 -right-[10px] hidden size-6 translate-x-1/2 -translate-y-1/2 lg:flex",
+      icon: <ArrowRight className="size-3" />,
+    },
+    {
+      show: idx % 3 === 2 && Boolean(nextStep),
+      cls: "-bottom-[10px] left-1/2 hidden -translate-x-1/2 translate-y-1/2 gap-1 px-2.5 py-0.5 font-mono text-[9px] font-semibold lg:inline-flex",
+      icon: <CornerDownLeft className="size-2.5" />,
+      label: `step ${nextStep}`,
+    },
+  ];
+
+  return (
+    <>
+      {specs
+        .filter((s) => s.show)
+        .map((s, i) => (
+          <span
+            key={i}
+            aria-hidden="true"
+            className={`pointer-events-none absolute z-10 items-center justify-center rounded-full border border-border bg-background text-muted-foreground ${s.cls}`}
+          >
+            {s.icon}
+            {s.label ? <span>{s.label}</span> : null}
+          </span>
+        ))}
+    </>
+  );
+}
+
 export function PipelineOverview() {
   return (
     <section
@@ -156,13 +219,9 @@ export function PipelineOverview() {
           <ol className="grid grid-cols-1 gap-5 md:grid-cols-2 lg:grid-cols-3">
             {CHECKPOINTS.map((item, idx) => {
               const isLast = idx === CHECKPOINTS.length - 1;
-              const nextStep = !isLast ? CHECKPOINTS[idx + 1]?.step : null;
+              const nextStep = !isLast ? (CHECKPOINTS[idx + 1]?.step ?? null) : null;
               const tagClass =
                 item.boundary === "local" ? LOCAL_TAG_CLASS : EDGE_TAG_CLASS;
-              const hasHorizontalMd = !isLast && idx % 2 === 0;
-              const hasWrapMd = !isLast && idx % 2 === 1;
-              const hasHorizontalLg = !isLast && idx % 3 !== 2;
-              const hasWrapLg = !isLast && idx % 3 === 2;
 
               return (
                 <li
@@ -189,53 +248,11 @@ export function PipelineOverview() {
                     </p>
                   </div>
 
-                  {/* Physical gap connector pointing straight into the next checkpoint */}
-                  {!isLast ? (
-                    <span
-                      aria-hidden="true"
-                      className="pointer-events-none absolute -bottom-[10px] left-1/2 z-10 flex size-6 -translate-x-1/2 translate-y-1/2 items-center justify-center rounded-full border border-border bg-background text-muted-foreground md:hidden"
-                    >
-                      <ArrowDown className="size-3" />
-                    </span>
-                  ) : null}
-
-                  {hasHorizontalMd ? (
-                    <span
-                      aria-hidden="true"
-                      className="pointer-events-none absolute top-1/2 -right-[10px] z-10 hidden size-6 translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border border-border bg-background text-muted-foreground md:flex lg:hidden"
-                    >
-                      <ArrowRight className="size-3" />
-                    </span>
-                  ) : null}
-
-                  {hasWrapMd && nextStep ? (
-                    <span
-                      aria-hidden="true"
-                      className="pointer-events-none absolute -bottom-[10px] left-1/2 z-10 hidden -translate-x-1/2 translate-y-1/2 items-center gap-1 rounded-full border border-border bg-background px-2.5 py-0.5 font-mono text-[9px] font-semibold text-muted-foreground md:inline-flex lg:hidden"
-                    >
-                      <CornerDownLeft className="size-2.5" />
-                      <span>step {nextStep}</span>
-                    </span>
-                  ) : null}
-
-                  {hasHorizontalLg ? (
-                    <span
-                      aria-hidden="true"
-                      className="pointer-events-none absolute top-1/2 -right-[10px] z-10 hidden size-6 translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border border-border bg-background text-muted-foreground lg:flex"
-                    >
-                      <ArrowRight className="size-3" />
-                    </span>
-                  ) : null}
-
-                  {hasWrapLg && nextStep ? (
-                    <span
-                      aria-hidden="true"
-                      className="pointer-events-none absolute -bottom-[10px] left-1/2 z-10 hidden -translate-x-1/2 translate-y-1/2 items-center gap-1 rounded-full border border-border bg-background px-2.5 py-0.5 font-mono text-[9px] font-semibold text-muted-foreground lg:inline-flex"
-                    >
-                      <CornerDownLeft className="size-2.5" />
-                      <span>step {nextStep}</span>
-                    </span>
-                  ) : null}
+                  <CheckpointConnectors
+                    idx={idx}
+                    isLast={isLast}
+                    nextStep={nextStep}
+                  />
                 </li>
               );
             })}

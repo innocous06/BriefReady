@@ -58,6 +58,42 @@ export interface AnalyzeClientResult {
   fallbackReason?: string;
 }
 
+function buildApiHeaders(customApiKey?: string): Record<string, string> {
+  const headers: Record<string, string> = { "Content-Type": "application/json" };
+  const trimmedKey = customApiKey?.trim();
+  if (trimmedKey) {
+    headers["x-gemini-api-key"] = trimmedKey;
+  }
+  return headers;
+}
+
+function fallbackResult(
+  originalText: string,
+  fallbackReason: string,
+  speakerRoleOverrides?: Readonly<Record<string, SourceRole>>
+): AnalyzeClientResult {
+  return {
+    analysis: runRuleOnlyFallback(originalText, speakerRoleOverrides),
+    fallbackReason,
+  };
+}
+
+function localAuditFallback(
+  rawForAudit: string,
+  auditable: ReturnType<typeof collectAuditableItems>,
+  startedAt: number,
+  notice?: string
+): RunAuditorClientResult {
+  return {
+    verdicts: runLocalAuditorPass(rawForAudit, auditable),
+    source: "local",
+    backend: "local",
+    status: notice === undefined ? "done" : "local_fallback",
+    durationMs: Date.now() - startedAt,
+    ...(notice !== undefined ? { notice } : {}),
+  };
+}
+
 export async function analyzeRequest(
   originalText: string,
   options: AnalyzeClientOptions = {}
@@ -97,13 +133,11 @@ export async function analyzeRequest(
   }
 
   if (options.forceFallback) {
-    return {
-      analysis: runRuleOnlyFallback(
-        originalText,
-        options.speakerRoleOverrides
-      ),
-      fallbackReason: "Manual fallback mode enabled",
-    };
+    return fallbackResult(
+      originalText,
+      "Manual fallback mode enabled",
+      options.speakerRoleOverrides
+    );
   }
 
   const distilled = parsedThread.isThread
@@ -130,14 +164,7 @@ export async function analyzeRequest(
     () => controller.abort(),
     options.timeoutMs ?? DEFAULT_TIMEOUT_MS
   );
-
-  const trimmedCustomKey = options.customApiKey?.trim();
-  const headers: Record<string, string> = {
-    "Content-Type": "application/json",
-  };
-  if (trimmedCustomKey) {
-    headers["x-gemini-api-key"] = trimmedCustomKey;
-  }
+  const headers = buildApiHeaders(options.customApiKey);
 
   try {
     const response = await fetchImpl("/api/analyze", {
@@ -169,28 +196,23 @@ export async function analyzeRequest(
     }
 
     if (!response.ok || !data || data.fallbackRecommended) {
-      return {
-        analysis: runRuleOnlyFallback(
-          originalText,
-          options.speakerRoleOverrides
-        ),
-        fallbackReason:
-          data?.error ??
+      return fallbackResult(
+        originalText,
+        data?.error ??
           (response.ok && jsonParseFailed
             ? "Malformed JSON response from /api/analyze"
             : `API returned HTTP ${response.status}`),
-      };
+        options.speakerRoleOverrides
+      );
     }
 
     const parsed = RawExtractionPayloadSchema.safeParse({ items: data.items });
     if (!parsed.success) {
-      return {
-        analysis: runRuleOnlyFallback(
-          originalText,
-          options.speakerRoleOverrides
-        ),
-        fallbackReason: "Invalid response schema from /api/analyze",
-      };
+      return fallbackResult(
+        originalText,
+        "Invalid response schema from /api/analyze",
+        options.speakerRoleOverrides
+      );
     }
 
     return {
@@ -202,17 +224,13 @@ export async function analyzeRequest(
       ),
     };
   } catch (err) {
-    const reason =
+    return fallbackResult(
+      originalText,
       err instanceof Error && err.name === "AbortError"
         ? "AI request timed out"
-        : "AI service unreachable";
-    return {
-      analysis: runRuleOnlyFallback(
-        originalText,
-        options.speakerRoleOverrides
-      ),
-      fallbackReason: reason,
-    };
+        : "AI service unreachable",
+      options.speakerRoleOverrides
+    );
   } finally {
     clearTimeout(timeoutId);
   }
@@ -254,7 +272,7 @@ export async function runAuditorPassClient(
   const maskedForAudit = options.maskedTextOverride ?? analysis.maskedText;
   const rawForAudit = options.sourceTextOverride ?? analysis.originalText;
 
-    if (auditable.length === 0) {
+  if (auditable.length === 0) {
     return {
       verdicts: [],
       source: options.forceFallback ? "local" : "hybrid",
@@ -265,14 +283,7 @@ export async function runAuditorPassClient(
   }
 
   if (options.forceFallback) {
-    const verdicts = runLocalAuditorPass(rawForAudit, auditable);
-    return {
-      verdicts,
-      source: "local",
-      backend: "local",
-      status: "done",
-      durationMs: Date.now() - startedAt,
-    };
+    return localAuditFallback(rawForAudit, auditable, startedAt);
   }
 
   const fetchImpl = options.fetchFn ?? fetch;
@@ -289,14 +300,7 @@ export async function runAuditorPassClient(
     () => controller.abort(),
     options.timeoutMs ?? DEFAULT_AUDIT_CLIENT_TIMEOUT_MS
   );
-
-  const trimmedCustomKey = options.customApiKey?.trim();
-  const headers: Record<string, string> = {
-    "Content-Type": "application/json",
-  };
-  if (trimmedCustomKey) {
-    headers["x-gemini-api-key"] = trimmedCustomKey;
-  }
+  const headers = buildApiHeaders(options.customApiKey);
 
   try {
     const response = await fetchImpl("/api/audit", {
@@ -339,28 +343,22 @@ export async function runAuditorPassClient(
     }
 
     if (!response.ok || !data || data.fallbackRecommended) {
-      const localVerdicts = runLocalAuditorPass(rawForAudit, auditable);
-      return {
-        verdicts: localVerdicts,
-        source: "local",
-        backend: "local",
-        status: "local_fallback",
-        durationMs: Date.now() - startedAt,
-        notice: data?.error ?? `Audit API returned HTTP ${response.status}`,
-      };
+      return localAuditFallback(
+        rawForAudit,
+        auditable,
+        startedAt,
+        data?.error ?? `Audit API returned HTTP ${response.status}`
+      );
     }
 
     const parsed = AuditResponseSchema.safeParse({ verdicts: data.verdicts });
     if (!parsed.success) {
-      const localVerdicts = runLocalAuditorPass(rawForAudit, auditable);
-      return {
-        verdicts: localVerdicts,
-        source: "local",
-        backend: "local",
-        status: "local_fallback",
-        durationMs: Date.now() - startedAt,
-        notice: "Invalid response schema from /api/audit",
-      };
+      return localAuditFallback(
+        rawForAudit,
+        auditable,
+        startedAt,
+        "Invalid response schema from /api/audit"
+      );
     }
 
     const responseBackend: AuditorBackend =
@@ -377,18 +375,14 @@ export async function runAuditorPassClient(
     if (options.signal?.aborted) {
       throw err;
     }
-    const localVerdicts = runLocalAuditorPass(rawForAudit, auditable);
-    return {
-      verdicts: localVerdicts,
-      source: "local",
-      backend: "local",
-      status: "local_fallback",
-      durationMs: Date.now() - startedAt,
-      notice:
-        err instanceof Error && err.name === "AbortError"
-          ? "Audit request timed out"
-          : "Audit service unreachable",
-    };
+    return localAuditFallback(
+      rawForAudit,
+      auditable,
+      startedAt,
+      err instanceof Error && err.name === "AbortError"
+        ? "Audit request timed out"
+        : "Audit service unreachable"
+    );
   } finally {
     clearTimeout(timeoutId);
     if (options.signal) {

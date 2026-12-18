@@ -1,9 +1,10 @@
 import nlp from "compromise";
-import type {
-  BriefAnalysis,
-  FieldAudit,
-  FieldId,
-  SourceRole,
+import {
+  FIELD_IDS,
+  type BriefAnalysis,
+  type FieldAudit,
+  type FieldId,
+  type SourceRole,
 } from "@/lib/types/brief";
 import {
   FALLBACK_KEYWORD_ROUTER,
@@ -12,7 +13,7 @@ import {
   overlapsQuarantinedRange,
 } from "@/lib/rules/lexicons";
 import { detectNonProjectInput } from "@/lib/engine/inputQuality";
-import { mapMaskedSpanToOriginal, maskPII } from "@/lib/engine/masker";
+import { maskPII } from "@/lib/engine/masker";
 import {
   ANCHORED_REVISIONS_REGEX,
   scanMaskedText,
@@ -25,12 +26,18 @@ import {
   spanOverlapsAnyRange,
 } from "@/lib/engine/threadDistiller";
 import {
+  buildThreadSummary,
+  filterHeaderScanHints,
+} from "@/lib/engine/pipeline";
+import {
   sliceContextClause,
   sliceContextClauseWithOffsets,
 } from "@/lib/engine/verifier";
 import {
+  CONTENT_DELIVERY_CUE_REGEX,
   evaluateSafetyGuards,
   findDirectionalNegationMatches,
+  LAUNCH_DEADLINE_CUE_REGEX,
   type SafetyGuardInputItem,
 } from "@/lib/engine/guards";
 import {
@@ -42,11 +49,6 @@ import {
   findUncoveredSentences,
 } from "@/lib/engine/uncovered";
 
-const CONTENT_DELIVERY_CUE_REGEX =
-  /\b(?:copy|assets|content|screenshots|images)\b/i;
-const LAUNCH_DEADLINE_CUE_REGEX =
-  /\b(?:launch|go\s+live|deadline|due)\b/i;
-
 const ANCHORED_BUDGET_REGEX =
   /(?:(?:fixed|total(?:\s+fixed)?)\s+)?budget(?:\s+is|\s+of)?\s*[:\-]?\s*((?:[$\u20AC\u00A3\u20B9]|(?:Rs\.?|INR|USD|EUR|GBP))\s*\d[\d,]*(?:\.\d+)?(?:\s?[kKmM])?)/gi;
 
@@ -55,6 +57,16 @@ const ANCHORED_DEADLINE_BEFORE_REGEX =
 
 const POST_LAUNCH_SUPPORT_REGEX =
   /\b\d+\s+(?:days?|weeks?|months?)\s+(?:of\s+)?(?:post[- ]?launch\s+)?(?:bug(?:[- ]?fix)?\s+)?(?:support|maintenance)\b/gi;
+
+const NON_PAGE_MODIFIER_WORDS = new Set([
+  "my", "our", "your", "their", "this", "that", "these", "those", "each", "every",
+  "next", "new", "other", "another", "same", "first", "last", "single", "multiple",
+  "main", "full", "simple", "clean", "modern", "basic", "need", "want", "with", "from",
+  "have", "has", "will", "would", "could", "should", "build", "make", "create", "add",
+  "include", "included", "skip", "exclude", "into", "about", "after", "before", "until",
+  "more", "some", "many", "few", "several", "only", "just", "also", "then", "than",
+  "home", "landing", "contact", "pricing",
+]);
 
 function isInsideLineHeadingBeforeColon(
   maskedText: string,
@@ -113,13 +125,12 @@ function isDeadlineStrictlyAnchored(
   spanStart: number,
   spanEnd: number
 ): boolean {
-  const clause = sliceContextClause(maskedText, spanStart, spanEnd);
-  const clauseStart = maskedText.indexOf(clause, Math.max(0, spanStart - clause.length));
-  if (clauseStart === -1) return false;
-  const relStart = spanStart - clauseStart;
-  if (relStart < 0) return false;
-  const beforeSpan = clause.slice(0, relStart);
-  return ANCHORED_DEADLINE_BEFORE_REGEX.test(beforeSpan);
+  const { clause, relStart } = sliceContextClauseWithOffsets(
+    maskedText,
+    spanStart,
+    spanEnd
+  );
+  return ANCHORED_DEADLINE_BEFORE_REGEX.test(clause.slice(0, relStart));
 }
 
 export function runRuleOnlyFallback(
@@ -134,20 +145,12 @@ export function runRuleOnlyFallback(
   const { maskedText, replacements } = maskPII(textToScan);
 
   if (detectNonProjectInput(originalText).rejected) {
-    const emptyFields: Record<FieldId, FieldAudit> = {
-      project_goal_audience: { fieldId: "project_goal_audience", status: "missing", items: [] },
-      pages_sections: { fieldId: "pages_sections", status: "missing", items: [] },
-      core_features: { fieldId: "core_features", status: "missing", items: [] },
-      design_references: { fieldId: "design_references", status: "missing", items: [] },
-      technical_constraints: { fieldId: "technical_constraints", status: "missing", items: [] },
-      deadline: { fieldId: "deadline", status: "missing", items: [] },
-      budget: { fieldId: "budget", status: "missing", items: [] },
-      content_provider: { fieldId: "content_provider", status: "missing", items: [] },
-      definition_of_done: { fieldId: "definition_of_done", status: "missing", items: [] },
-      revisions: { fieldId: "revisions", status: "missing", items: [] },
-      responsibilities: { fieldId: "responsibilities", status: "missing", items: [] },
-      post_launch_support: { fieldId: "post_launch_support", status: "missing", items: [] },
-    };
+    const emptyFields = Object.fromEntries(
+      FIELD_IDS.map((fieldId) => [
+        fieldId,
+        { fieldId, status: "missing", items: [] },
+      ])
+    ) as unknown as Record<FieldId, FieldAudit>;
     const { readinessScore, weightedEarned, weightedTotal } =
       calculateReadiness(emptyFields);
     return {
@@ -168,18 +171,12 @@ export function runRuleOnlyFallback(
   const headerRanges = parsed.isThread
     ? getThreadHeaderRangesInDistilled(parsed, distilled)
     : [];
-  const isInsideThreadHeader = (maskedStart: number, maskedEnd: number): boolean => {
-    if (headerRanges.length === 0) return false;
-    const mapped = mapMaskedSpanToOriginal(maskedStart, maskedEnd, replacements);
-    return spanOverlapsAnyRange(mapped.origStart, mapped.origEnd, headerRanges);
-  };
-
-  const rawScanHints = scanMaskedText(maskedText);
   const quarantinedRanges = findQuarantinedInjectionRanges(maskedText);
-  const scanHints =
-    headerRanges.length > 0
-      ? rawScanHints.filter((h) => !isInsideThreadHeader(h.start, h.end))
-      : rawScanHints;
+  const scanHints = filterHeaderScanHints(
+    scanMaskedText(maskedText),
+    replacements,
+    headerRanges
+  );
 
   const candidates: SafetyGuardInputItem[] = [];
   const coveredFieldRanges = new Map<FieldId, Array<{ start: number; end: number }>>();
@@ -212,8 +209,14 @@ export function runRuleOnlyFallback(
     spanEnd: number,
     anchored: boolean
   ) => {
-    if (isInsideThreadHeader(spanStart, spanEnd)) {
-      return;
+    if (
+      headerRanges.length > 0 &&
+      spanOverlapsAnyRange(spanStart, spanEnd, headerRanges)
+    ) {
+      // Fall back to direct masked span check when replacements don't intersect headers
+      if (filterHeaderScanHints([{ type: "date", text: "", start: spanStart, end: spanEnd }], replacements, headerRanges).length === 0) {
+        return;
+      }
     }
     const clauseSlice = sliceContextClauseWithOffsets(
       maskedText,
@@ -426,15 +429,6 @@ export function runRuleOnlyFallback(
   }
 
   // Extract descriptive multi-word named pages (e.g., "online pharmacy page") as non-confirmed deliverables/exclusions
-  const NON_PAGE_MODIFIER_WORDS = new Set([
-    "my", "our", "your", "their", "this", "that", "these", "those", "each", "every",
-    "next", "new", "other", "another", "same", "first", "last", "single", "multiple",
-    "main", "full", "simple", "clean", "modern", "basic", "need", "want", "with", "from",
-    "have", "has", "will", "would", "could", "should", "build", "make", "create", "add",
-    "include", "included", "skip", "exclude", "into", "about", "after", "before", "until",
-    "more", "some", "many", "few", "several", "only", "just", "also", "then", "than",
-    "home", "landing", "contact", "pricing",
-  ]);
   const namedPageRe = /\b([a-z]{3,}(?:-[a-z]{3,})?\s+[a-z]{3,}(?:-[a-z]{3,})?\s+pages?)\b/gi;
   let pageMatch: RegExpExecArray | null;
   while ((pageMatch = namedPageRe.exec(maskedText)) !== null) {
@@ -500,18 +494,11 @@ export function runRuleOnlyFallback(
     weightedEarned,
     weightedTotal,
     uncoveredSentences,
-    thread: parsed.isThread
-      ? {
-          isThread: true,
-          speakers: parsed.speakers,
-          turns: distilled?.turns ?? parsed.turns,
-          distilled: distilled?.distilled ?? false,
-          originalCharCount:
-            distilled?.originalCharCount ?? originalText.length,
-          distilledCharCount: distilled?.distilledCharCount ?? maskedText.length,
-          omittedChatterCount: distilled?.omittedChatterCount ?? 0,
-          omittedOverflowCount: distilled?.omittedOverflowCount ?? 0,
-        }
-      : undefined,
+    thread: buildThreadSummary(
+      parsed,
+      distilled,
+      originalText.length,
+      maskedText.length
+    ),
   };
 }

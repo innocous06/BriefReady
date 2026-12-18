@@ -13,11 +13,9 @@ import {
   Lock,
   Pencil,
   RotateCcw,
-  Trash2,
 } from "lucide-react";
 import { toast } from "sonner";
 import { SAMPLE_REQUESTS, type SampleRequest } from "@/lib/rules/samples";
-import { maskPII } from "@/lib/engine/masker";
 import { detectNonProjectInput } from "@/lib/engine/inputQuality";
 import {
   MAX_PRIOR_CONTEXT_CHARS,
@@ -29,6 +27,11 @@ import {
   distillThreadForAnalysis,
   MAX_DISTILLED_CHARS,
 } from "@/lib/engine/threadDistiller";
+import {
+  ClearConfirmButton,
+  formatSampleChipLabel,
+  summarizePiiCounts,
+} from "@/components/uiHelpers";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 
@@ -51,30 +54,13 @@ export function RequestInputCollapsedBar({
   onClear,
   onInspectMasked,
 }: RequestInputCollapsedBarProps) {
-  const [confirmClear, setConfirmClear] = React.useState(false);
-
-  React.useEffect(() => {
-    if (!confirmClear) return;
-    const t = window.setTimeout(() => setConfirmClear(false), 3000);
-    return () => window.clearTimeout(t);
-  }, [confirmClear]);
-
   const maskSummary = React.useMemo(
-    () => summarizeMaskCounts(value, priorContext),
+    () => summarizePiiCounts(value, priorContext),
     [value, priorContext]
   );
   const charCount = value.length;
   const hasPriorContent = priorContext.trim().length > 0;
   const canInspectMasked = maskSummary.total > 0 && Boolean(onInspectMasked);
-
-  const handleClearClick = () => {
-    if (!confirmClear) {
-      setConfirmClear(true);
-      return;
-    }
-    setConfirmClear(false);
-    onClear();
-  };
 
   return (
     <div className="no-print flex flex-col gap-2 rounded-2xl border border-border bg-card px-4 py-2.5 sm:flex-row sm:items-center sm:justify-between">
@@ -120,21 +106,15 @@ export function RequestInputCollapsedBar({
           <Pencil className="size-3" />
           Edit Request
         </Button>
-        <Button
-          type="button"
-          variant={confirmClear ? "outline" : "ghost"}
-          size="sm"
+        <ClearConfirmButton
           disabled={isLoading}
-          onClick={handleClearClick}
-          className={`tactile-press h-7 gap-1.5 rounded-full px-2.5 text-[11px] ${
-            confirmClear
-              ? "border-[#B43C3C]/45 bg-[#B43C3C]/10 font-semibold text-[#A43232] dark:border-[#DF7C7F]/45 dark:bg-[#DF7C7F]/16 dark:text-[#DF7C7F]"
-              : "text-muted-foreground hover:text-foreground"
-          }`}
-        >
-          <Trash2 className="size-3" />
-          {confirmClear ? "Confirm clear?" : "New / Clear"}
-        </Button>
+          onClear={onClear}
+          idleLabel="New / Clear"
+          idleVariant="ghost"
+          heightClass="h-7"
+          iconSizeClass="size-3"
+          idleExtraClass="px-2.5 text-[11px] text-muted-foreground hover:text-foreground"
+        />
       </div>
     </div>
   );
@@ -154,62 +134,6 @@ interface RequestInputProps {
   onCollapse?: () => void;
   onInspectMasked?: () => void;
   projectType?: string | null;
-}
-
-function summarizeMaskCounts(
-  input: string,
-  priorContext: string
-): {
-  full: string;
-  compact: string;
-  total: number;
-} {
-  const hasInput = Boolean(input.trim());
-  const hasPrior = Boolean(priorContext.trim());
-  if (!hasInput && !hasPrior) {
-    return {
-      full: "Local PII mask ready: scans emails, phones, URLs",
-      compact: "0 PII",
-      total: 0,
-    };
-  }
-
-  const counts = { EMAIL: 0, PHONE: 0, URL: 0 };
-  if (hasInput) {
-    for (const r of maskPII(input).replacements) {
-      counts[r.type] += 1;
-    }
-  }
-  if (hasPrior) {
-    for (const r of maskPII(priorContext).replacements) {
-      counts[r.type] += 1;
-    }
-  }
-
-  const total = counts.EMAIL + counts.PHONE + counts.URL;
-  if (total === 0) {
-    return {
-      full: "Local PII mask ready: 0 emails, phones, or URLs",
-      compact: "0 PII",
-      total: 0,
-    };
-  }
-
-  const parts: string[] = [];
-  if (counts.EMAIL > 0) {
-    parts.push(`${counts.EMAIL} email${counts.EMAIL > 1 ? "s" : ""}`);
-  }
-  if (counts.PHONE > 0) {
-    parts.push(`${counts.PHONE} phone${counts.PHONE > 1 ? "s" : ""}`);
-  }
-  if (counts.URL > 0) {
-    parts.push(`${counts.URL} URL${counts.URL > 1 ? "s" : ""}`);
-  }
-  return {
-    full: `Local PII mask ready: ${parts.join(", ")}`,
-    compact: `${total} PII masked`,
-    total,
-  };
 }
 
 function makeSnippet(text: string, maxLen = 72): string {
@@ -237,16 +161,9 @@ export function RequestInput({
   const [pasteStatus, setPasteStatus] = React.useState<
     "idle" | "pasted" | "denied" | "empty"
   >("idle");
-  const [confirmClear, setConfirmClear] = React.useState(false);
   const [isDragActive, setIsDragActive] = React.useState(false);
   const [inlineNotice, setInlineNotice] = React.useState<string | null>(null);
   const fileInputRef = React.useRef<HTMLInputElement>(null);
-
-  React.useEffect(() => {
-    if (!confirmClear) return;
-    const t = window.setTimeout(() => setConfirmClear(false), 3000);
-    return () => window.clearTimeout(t);
-  }, [confirmClear]);
 
   const parsedThread = React.useMemo(
     () => parseMessageThread(value),
@@ -329,7 +246,7 @@ export function RequestInput({
         return;
       }
       applyNewText(content, file.name);
-      const maskCheck = summarizeMaskCounts(content, priorContext);
+      const maskCheck = summarizePiiCounts(content, priorContext);
       toast.success(
         maskCheck.total > 0
           ? `Loaded ${file.name} (${maskCheck.compact})`
@@ -341,7 +258,7 @@ export function RequestInput({
   };
 
   const maskSummary = React.useMemo(
-    () => summarizeMaskCounts(value, priorContext),
+    () => summarizePiiCounts(value, priorContext),
     [value, priorContext]
   );
   const charCount = value.length;
@@ -352,7 +269,6 @@ export function RequestInput({
 
   const handleSampleClick = (sample: SampleRequest) => {
     setInlineNotice(null);
-    setConfirmClear(false);
     onChange(sample.text);
     onAnalyze(sample.text);
   };
@@ -375,16 +291,6 @@ export function RequestInput({
     }
     setInlineNotice(null);
     onAnalyze();
-  };
-
-  const handleClearClick = () => {
-    if (!confirmClear) {
-      setConfirmClear(true);
-      return;
-    }
-    setConfirmClear(false);
-    setInlineNotice(null);
-    onClear();
   };
 
   return (
@@ -440,14 +346,7 @@ export function RequestInput({
               title={sample.description}
               className="tactile-press h-7 rounded-full border-border bg-secondary/50 px-3 text-[11px] font-medium text-foreground shadow-none hover:bg-secondary"
             >
-              Sample {idx + 1}:{" "}
-              {sample.id === "R11"
-                ? "Vague (R11)"
-                : sample.id === "R09"
-                  ? "Realistic + Traps (R09)"
-                  : sample.id === "R04"
-                    ? "Detailed (R04)"
-                    : "Multi-Turn Thread (R3)"}
+              {formatSampleChipLabel(sample, idx)}
             </Button>
           ))}
           {projectType ? (
@@ -665,7 +564,6 @@ export function RequestInput({
               variant="ghost"
               size="sm"
               onClick={() => {
-                setConfirmClear(false);
                 setInlineNotice(null);
                 onResetDraft();
               }}
@@ -676,23 +574,17 @@ export function RequestInput({
               Reset Draft
             </Button>
           ) : null}
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={handleClearClick}
+          <ClearConfirmButton
             disabled={
               isLoading || (!value && !hasPriorContent && !hasAnalysis)
             }
-            className={`tactile-press h-8 gap-1.5 rounded-full px-3.5 text-xs shadow-none ${
-              confirmClear
-                ? "border-[#B43C3C]/45 bg-[#B43C3C]/10 font-semibold text-[#A43232] hover:bg-[#B43C3C]/16 dark:border-[#DF7C7F]/45 dark:bg-[#DF7C7F]/16 dark:text-[#DF7C7F]"
-                : "border-border bg-card hover:bg-secondary"
-            }`}
-          >
-            <Trash2 className="size-3.5" />
-            {confirmClear ? "Confirm clear?" : "Clear"}
-          </Button>
+            onClear={() => {
+              setInlineNotice(null);
+              onClear();
+            }}
+            idleLabel="Clear"
+            idleExtraClass="border-border bg-card px-3.5 text-xs hover:bg-secondary"
+          />
           <Button
             type="button"
             size="sm"
@@ -718,11 +610,15 @@ export function RequestInput({
         <span className="font-mono text-foreground/80">
           gemini-3.5-flash-lite
         </span>{" "}
-        (Google AI Studio Free API tier for Round 2 demo; store: false).
-        Free-tier prompts may be used by Google to improve products; BriefReady
-        masks emails, phones, and URLs locally before sending, stores nothing on
-        its own servers, and provides the Offline fallback toggle for 100% local
-        processing of sensitive chats (production deployments use Paid tier).
+        (Pass 1,{" "}
+        <span className="font-mono text-foreground/80">store: false</span>) and{" "}
+        <span className="font-mono text-foreground/80">gemini-decision-2</span>{" "}
+        (Pass 2 Auditor, zero output tokens) on Google AI Studio Free API tier
+        for the Round 3 demo. Free-tier prompts may be used by Google to improve
+        products; BriefReady masks emails, phones, and URLs locally before
+        sending, stores nothing on its own servers, and provides the Offline
+        fallback toggle for 100% local processing of sensitive chats (production
+        deployments use Paid tier).
       </p>
 
       {errorMessage ? (

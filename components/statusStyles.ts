@@ -9,6 +9,16 @@ export interface StatusDisplay {
   activeHighlightClass: string;
 }
 
+const UNCLEAR_SHARED = {
+  dotClass: "bg-[#9E6118] dark:bg-[#E0A055]",
+  badgeClass:
+    "border-[#9E6118]/25 bg-[#F4E9D8] text-[#8F5512] dark:border-[#E0A055]/30 dark:bg-[#E0A055]/16 dark:text-[#E0A055]",
+  underlineClass:
+    "underline decoration-wavy decoration-[1.5px] decoration-[#9E6118] underline-offset-[5px] hover:bg-[#F4E9D8]/85 dark:decoration-[#E0A055] dark:hover:bg-[#E0A055]/18",
+  activeHighlightClass:
+    "bg-[#F3E5D0] ring-1 ring-[#9E6118]/30 dark:bg-[#E0A055]/22 dark:ring-[#E0A055]/40",
+} as const;
+
 export const STATUS_DISPLAY: Record<ItemStatus, StatusDisplay> = {
   confirmed: {
     label: "Confirmed",
@@ -22,23 +32,11 @@ export const STATUS_DISPLAY: Record<ItemStatus, StatusDisplay> = {
   },
   unclear: {
     label: "Unclear",
-    dotClass: "bg-[#9E6118] dark:bg-[#E0A055]",
-    badgeClass:
-      "border-[#9E6118]/25 bg-[#F4E9D8] text-[#8F5512] dark:border-[#E0A055]/30 dark:bg-[#E0A055]/16 dark:text-[#E0A055]",
-    underlineClass:
-      "underline decoration-wavy decoration-[1.5px] decoration-[#9E6118] underline-offset-[5px] hover:bg-[#F4E9D8]/85 dark:decoration-[#E0A055] dark:hover:bg-[#E0A055]/18",
-    activeHighlightClass:
-      "bg-[#F3E5D0] ring-1 ring-[#9E6118]/30 dark:bg-[#E0A055]/22 dark:ring-[#E0A055]/40",
+    ...UNCLEAR_SHARED,
   },
   detected_needs_review: {
     label: "Needs review",
-    dotClass: "bg-[#9E6118] dark:bg-[#E0A055]",
-    badgeClass:
-      "border-[#9E6118]/25 bg-[#F4E9D8] text-[#8F5512] dark:border-[#E0A055]/30 dark:bg-[#E0A055]/16 dark:text-[#E0A055]",
-    underlineClass:
-      "underline decoration-wavy decoration-[1.5px] decoration-[#9E6118] underline-offset-[5px] hover:bg-[#F4E9D8]/85 dark:decoration-[#E0A055] dark:hover:bg-[#E0A055]/18",
-    activeHighlightClass:
-      "bg-[#F3E5D0] ring-1 ring-[#9E6118]/30 dark:bg-[#E0A055]/22 dark:ring-[#E0A055]/40",
+    ...UNCLEAR_SHARED,
   },
   contradiction: {
     label: "Contradiction",
@@ -83,6 +81,16 @@ export const PRIORITY_LABELS: Record<FieldPriority, string> = {
   low: "Low",
 };
 
+export function getItemDisplay(item: VerifiedItem): StatusDisplay {
+  if (
+    item.status === "confirmed" &&
+    (item.isOutOfScope || item.polarity === "exclude")
+  ) {
+    return OUT_OF_SCOPE_DISPLAY;
+  }
+  return STATUS_DISPLAY[item.status];
+}
+
 export function getSegmentDisplay(
   items: readonly VerifiedItem[],
   dominantStatus?: ItemStatus
@@ -91,11 +99,7 @@ export function getSegmentDisplay(
   if (
     dominantStatus === "confirmed" &&
     items.length > 0 &&
-    items.every(
-      (i) =>
-        i.status === "confirmed" &&
-        (i.isOutOfScope || i.polarity === "exclude")
-    )
+    items.every((i) => getItemDisplay(i) === OUT_OF_SCOPE_DISPLAY)
   ) {
     return OUT_OF_SCOPE_DISPLAY;
   }

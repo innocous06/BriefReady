@@ -2,8 +2,8 @@
 
 import * as React from "react";
 
-export const THEME_STORAGE_KEY = "briefready_theme";
-export const THEME_EVENT = "briefready-theme-change";
+const THEME_STORAGE_KEY = "briefready_theme";
+const THEME_EVENT = "briefready-theme-change";
 
 function subscribeTheme(callback: () => void): () => void {
   window.addEventListener("storage", callback);

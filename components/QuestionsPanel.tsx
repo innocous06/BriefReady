@@ -6,19 +6,15 @@ import {
   ArrowLeft,
   ArrowRight,
   ArrowUp,
-  Check,
   CheckCheck,
   ChevronDown,
   ChevronUp,
-  Copy,
-  FileJson,
   MessageSquarePlus,
   Plus,
-  Printer,
   RotateCcw,
 } from "lucide-react";
 import { toast } from "sonner";
-import type { BriefAnalysis } from "@/lib/types/brief";
+import type { BriefAnalysis, ClientQuestion } from "@/lib/types/brief";
 import { FIELD_META_BY_ID } from "@/lib/rules/schema";
 import {
   DEFAULT_EMAIL_COPY,
@@ -27,13 +23,15 @@ import {
   formatClientQuestionsEmail,
   type EmailDraftOptions,
   type EmailTone,
-  type ExportFormat,
   type QuestionScope,
 } from "@/lib/engine/exportFormat";
-import { copyTextWithFallback } from "@/lib/engine/clipboard";
 import type { WorkspaceAction } from "@/lib/engine/reducer";
-import { triggerJsonDownload } from "@/components/BriefPanel";
 import { PRIORITY_LABELS, STATUS_DISPLAY } from "@/components/statusStyles";
+import {
+  CopyExportPair,
+  triggerJsonDownload,
+  useCopyFeedback,
+} from "@/components/uiHelpers";
 import { StatusTag } from "@/components/StatusTag";
 import { Button } from "@/components/ui/button";
 
@@ -45,11 +43,68 @@ interface QuestionsPanelProps {
   emailOpening: string;
   emailClosing: string;
   dispatch: React.Dispatch<WorkspaceAction>;
-  showToolbar?: boolean;
   onOpenMergeDrawer?: () => void;
 }
 
 const DEFAULT_VISIBLE_QUESTIONS = 7;
+
+function QuestionCardHeader({
+  question,
+  checkboxAriaLabel,
+  rightControls,
+  dispatch,
+}: {
+  question: ClientQuestion;
+  checkboxAriaLabel: string;
+  rightControls?: React.ReactNode;
+  dispatch: React.Dispatch<WorkspaceAction>;
+}) {
+  const meta = FIELD_META_BY_ID[question.fieldId];
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <div className="flex flex-wrap items-center gap-2">
+        <input
+          type="checkbox"
+          checked={question.selected}
+          onChange={() =>
+            dispatch({ type: "TOGGLE_QUESTION", id: question.id })
+          }
+          aria-label={checkboxAriaLabel}
+          className="size-4 accent-brand"
+        />
+        <span className="text-xs font-semibold text-foreground">
+          {meta.label}
+        </span>
+        <span className="font-mono text-[10px] tracking-wider text-muted-foreground uppercase">
+          {PRIORITY_LABELS[question.priority]}
+        </span>
+        <StatusTag display={STATUS_DISPLAY[question.status]} />
+      </div>
+
+      <div className="no-print flex flex-wrap items-center gap-1">
+        {question.status === "missing" ? (
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="tactile-press h-6 gap-1 rounded-full px-2.5 text-[11px] text-muted-foreground hover:text-foreground"
+            onClick={() => {
+              dispatch({
+                type: "MARK_FIELD_NA",
+                fieldId: question.fieldId,
+              });
+              toast.success(`Marked ${meta.label} as N/A`);
+            }}
+          >
+            <CheckCheck className="size-3" />
+            Already settled (N/A)
+          </Button>
+        ) : null}
+        {rightControls}
+      </div>
+    </div>
+  );
+}
 
 export function QuestionsToolbar({
   analysis,
@@ -68,7 +123,7 @@ export function QuestionsToolbar({
   checklistChecked?: Record<string, boolean>;
   dispatch: React.Dispatch<WorkspaceAction>;
 }) {
-  const [copiedKey, setCopiedKey] = React.useState<string | null>(null);
+  const { copiedKey, copy } = useCopyFeedback();
 
   const fullIntakeCount = analysis.questions.length;
   const thisMessageCount = React.useMemo(
@@ -86,21 +141,6 @@ export function QuestionsToolbar({
     tone: emailTone,
     opening: emailOpening,
     closing: emailClosing,
-  };
-
-  const handleCopy = async (format: ExportFormat) => {
-    const key = `questions_${format}`;
-    const ok = await copyTextWithFallback(
-      formatClientQuestionsEmail(analysis, format, questionScope, emailOptions),
-      "Copy Client Email Draft"
-    );
-    if (ok) {
-      setCopiedKey(key);
-      toast.success("Copied client questions email draft");
-      setTimeout(() => {
-        setCopiedKey((current) => (current === key ? null : current));
-      }, 1800);
-    }
   };
 
   return (
@@ -141,52 +181,24 @@ export function QuestionsToolbar({
         </button>
       </div>
 
-      <Button
-        type="button"
-        variant="outline"
-        size="sm"
-        className="tactile-press h-7 gap-1 rounded-full border-border bg-card px-2.5 text-[11px] font-medium shadow-none hover:bg-secondary"
-        disabled={selectedCount === 0}
-        onClick={() => void handleCopy("plain")}
-      >
-        {copiedKey === "questions_plain" ? (
-          <>
-            <Check className="size-3 text-[#2B7A58] dark:text-[#59C39F]" />
-            Copied!
-          </>
-        ) : (
-          <>
-            <Copy className="size-3 text-muted-foreground" />
-            Copy Plain Text
-          </>
-        )}
-      </Button>
-      <Button
-        type="button"
-        variant="outline"
-        size="sm"
-        className="tactile-press h-7 gap-1 rounded-full border-border bg-card px-2.5 text-[11px] font-medium shadow-none hover:bg-secondary"
-        disabled={selectedCount === 0}
-        onClick={() => void handleCopy("markdown")}
-      >
-        {copiedKey === "questions_markdown" ? (
-          <>
-            <Check className="size-3 text-[#2B7A58] dark:text-[#59C39F]" />
-            Copied!
-          </>
-        ) : (
-          <>
-            <Copy className="size-3 text-muted-foreground" />
-            Copy Markdown
-          </>
-        )}
-      </Button>
-      <Button
-        type="button"
-        variant="outline"
-        size="sm"
-        className="tactile-press h-7 gap-1 rounded-full border-border bg-card px-2.5 text-[11px] font-medium shadow-none hover:bg-secondary"
-        onClick={() => {
+      <CopyExportPair
+        idPrefix="questions"
+        copiedKey={copiedKey}
+        copyDisabled={selectedCount === 0}
+        onCopy={(key, format) =>
+          void copy(
+            key,
+            formatClientQuestionsEmail(
+              analysis,
+              format,
+              questionScope,
+              emailOptions
+            ),
+            "Copy Client Email Draft",
+            "Copied client questions email draft"
+          )
+        }
+        onExportJson={() => {
           triggerJsonDownload(
             "briefready-questions.json",
             formatAnalysisJson(
@@ -198,20 +210,7 @@ export function QuestionsToolbar({
           );
           toast.success("Downloaded briefready-questions.json");
         }}
-      >
-        <FileJson className="size-3 text-muted-foreground" />
-        .json
-      </Button>
-      <Button
-        type="button"
-        variant="outline"
-        size="sm"
-        className="tactile-press h-7 gap-1.5 rounded-full border-border bg-card px-2.5 text-[11px] font-medium shadow-none hover:bg-secondary"
-        onClick={() => window.print()}
-      >
-        <Printer className="size-3 text-muted-foreground" />
-        Print / PDF
-      </Button>
+      />
     </div>
   );
 }
@@ -224,7 +223,6 @@ export function QuestionsPanel({
   emailOpening,
   emailClosing,
   dispatch,
-  showToolbar = true,
   onOpenMergeDrawer,
 }: QuestionsPanelProps) {
   const [viewMode, setViewMode] = React.useState<"list" | "focus">("list");
@@ -304,17 +302,6 @@ export function QuestionsPanel({
 
   return (
     <div className="flex flex-col gap-5">
-      {showToolbar ? (
-        <QuestionsToolbar
-          analysis={analysis}
-          questionScope={questionScope}
-          emailTone={emailTone}
-          emailOpening={emailOpening}
-          emailClosing={emailClosing}
-          dispatch={dispatch}
-        />
-      ) : null}
-
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="text-xs text-muted-foreground">
           <span className="font-semibold text-foreground tabular-nums">
@@ -424,50 +411,11 @@ export function QuestionsPanel({
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex flex-wrap items-center gap-2">
-              <input
-                type="checkbox"
-                checked={focusedQuestion.selected}
-                onChange={() =>
-                  dispatch({
-                    type: "TOGGLE_QUESTION",
-                    id: focusedQuestion.id,
-                  })
-                }
-                aria-label={`Include question for ${FIELD_META_BY_ID[focusedQuestion.fieldId].label} in email`}
-                className="size-4 accent-brand"
-              />
-              <span className="text-xs font-semibold text-foreground">
-                {FIELD_META_BY_ID[focusedQuestion.fieldId].label}
-              </span>
-              <span className="font-mono text-[10px] tracking-wider text-muted-foreground uppercase">
-                {PRIORITY_LABELS[focusedQuestion.priority]}
-              </span>
-              <StatusTag display={STATUS_DISPLAY[focusedQuestion.status]} />
-            </div>
-
-            {focusedQuestion.status === "missing" ? (
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                className="no-print tactile-press h-6 gap-1 rounded-full px-2.5 text-[11px] text-muted-foreground hover:text-foreground"
-                onClick={() => {
-                  dispatch({
-                    type: "MARK_FIELD_NA",
-                    fieldId: focusedQuestion.fieldId,
-                  });
-                  toast.success(
-                    `Marked ${FIELD_META_BY_ID[focusedQuestion.fieldId].label} as N/A`
-                  );
-                }}
-              >
-                <CheckCheck className="size-3" />
-                Already settled (N/A)
-              </Button>
-            ) : null}
-          </div>
+          <QuestionCardHeader
+            question={focusedQuestion}
+            checkboxAriaLabel={`Include question for ${FIELD_META_BY_ID[focusedQuestion.fieldId].label} in email`}
+            dispatch={dispatch}
+          />
 
           <textarea
             rows={2}
@@ -486,7 +434,6 @@ export function QuestionsPanel({
       ) : (
         <div className="flex flex-col gap-2.5">
           {visibleQuestions.map((q, index) => {
-            const statusDisplay = STATUS_DISPLAY[q.status];
             const isFocused = focusedQuestionId === q.id;
             const meta = FIELD_META_BY_ID[q.fieldId];
 
@@ -502,81 +449,51 @@ export function QuestionsPanel({
                     : "border-border hover:bg-card"
                 }`}
               >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <input
-                      type="checkbox"
-                      checked={q.selected}
-                      onChange={() =>
-                        dispatch({ type: "TOGGLE_QUESTION", id: q.id })
-                      }
-                      aria-label={`Select question for ${meta.label}`}
-                      className="size-4 accent-brand"
-                    />
-                    <span className="text-xs font-semibold text-foreground">
-                      {meta.label}
-                    </span>
-                    <span className="font-mono text-[10px] tracking-wider text-muted-foreground uppercase">
-                      {PRIORITY_LABELS[q.priority]}
-                    </span>
-                    <StatusTag display={statusDisplay} />
-                  </div>
-
-                  <div className="no-print flex flex-wrap items-center gap-1">
-                    {q.status === "missing" ? (
+                <QuestionCardHeader
+                  question={q}
+                  checkboxAriaLabel={`Select question for ${meta.label}`}
+                  dispatch={dispatch}
+                  rightControls={
+                    <>
                       <Button
                         type="button"
                         variant="ghost"
                         size="sm"
-                        className="tactile-press h-6 gap-1 rounded-full px-2.5 text-[11px] text-muted-foreground hover:text-foreground"
-                        onClick={() => {
+                        className="size-6 rounded-full p-0 text-muted-foreground hover:text-foreground"
+                        disabled={index === 0}
+                        aria-label="Move question up"
+                        onClick={() =>
                           dispatch({
-                            type: "MARK_FIELD_NA",
-                            fieldId: q.fieldId,
-                          });
-                          toast.success(`Marked ${meta.label} as N/A`);
-                        }}
+                            type: "REORDER_QUESTION",
+                            id: q.id,
+                            direction: "up",
+                            targetId: scopedQuestions[index - 1]?.id,
+                          })
+                        }
                       >
-                        <CheckCheck className="size-3" />
-                        Already settled (N/A)
+                        <ArrowUp className="size-3.5" />
                       </Button>
-                    ) : null}
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      className="size-6 rounded-full p-0 text-muted-foreground hover:text-foreground"
-                      disabled={index === 0}
-                      aria-label="Move question up"
-                      onClick={() =>
-                        dispatch({
-                          type: "REORDER_QUESTION",
-                          id: q.id,
-                          direction: "up",
-                        })
-                      }
-                    >
-                      <ArrowUp className="size-3.5" />
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      className="size-6 rounded-full p-0 text-muted-foreground hover:text-foreground"
-                      disabled={index === scopedQuestions.length - 1}
-                      aria-label="Move question down"
-                      onClick={() =>
-                        dispatch({
-                          type: "REORDER_QUESTION",
-                          id: q.id,
-                          direction: "down",
-                        })
-                      }
-                    >
-                      <ArrowDown className="size-3.5" />
-                    </Button>
-                  </div>
-                </div>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        className="size-6 rounded-full p-0 text-muted-foreground hover:text-foreground"
+                        disabled={index === scopedQuestions.length - 1}
+                        aria-label="Move question down"
+                        onClick={() =>
+                          dispatch({
+                            type: "REORDER_QUESTION",
+                            id: q.id,
+                            direction: "down",
+                            targetId: scopedQuestions[index + 1]?.id,
+                          })
+                        }
+                      >
+                        <ArrowDown className="size-3.5" />
+                      </Button>
+                    </>
+                  }
+                />
 
                 <input
                   type="text"
