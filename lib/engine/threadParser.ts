@@ -57,13 +57,13 @@ const EXPLICIT_CLIENT_REGEX =
   /\b(?:client|customer|founder|owner|buyer|stakeholder)\b/i;
 
 const PROPOSAL_OR_QUOTE_REGEX =
-  /\b(?:our\s+(?:rough\s+)?estimate|our\s+quote|we\s+(?:can|could)\s+build|we\s+charge|my\s+fee|hourly\s+rate|i\s+recommend\s+we|we\s+suggest)\b/i;
+  /\b(?:our\s+(?:rough\s+)?estimate|our\s+quote|we\s+(?:usually\s+)?quote|from\s+our\s+(?:studio|agency|team)\s+side|happy\s+to\s+scope|optional\s+[a-z0-9\s]{0,24}\s+retainer|we\s+(?:can|could)\s+build|we\s+charge|my\s+fee|hourly\s+rate|i\s+recommend\s+we|we\s+suggest)\b/i;
 
 const INTAKE_QUESTION_REGEX =
   /(?:\?|\b(?:what(?:'s|\s+is)\s+your|could\s+you\s+share|can\s+you\s+confirm|which\s+(?:pages?|cms|platform|budget|timeline|date)|do\s+you\s+have\s+a\s+budget|when\s+do\s+you\s+need)\b)/i;
 
 const REQUIREMENT_STATEMENT_REGEX =
-  /(?:[$€£\u20B9]\s?\d|\b\d+\s+(?:pages?|rounds?|days?|weeks?|months?)\b|\b(?:we\s+need|i\s+need|we\s+want|looking\s+for|our\s+(?:own\s+)?budget|launch\s+(?:by|on)|go\s+live|we(?:'ll|\s+will)\s+provide|don't\s+need|skip\s+)\b)/i;
+  /(?:[$\u20AC\u00A3\u20B9]\s?\d|\b\d+\s+(?:pages?|rounds?|days?|weeks?|months?)\b|\b(?:we\s+need|i\s+need|we\s+want|looking\s+for|our\s+(?:own\s+)?budget|launch\s+(?:by|on)|go\s+live|we(?:'ll|\s+will)\s+provide|don't\s+need|skip\s+)\b)/i;
 
 const WA_BRACKET_RE =
   /^\[(\d{1,4}[\/-]\d{1,2}[\/-]\d{2,4}(?:,|\s)\s*\d{1,2}:\d{2}(?::\d{2})?(?:\s*[APap][Mm])?)\]\s+([^:\r\n]{1,50}?)\s*:\s*(.*)$/;
@@ -86,8 +86,11 @@ const SLACK_BARE_TIME_LINE_RE =
 const EMAIL_FROM_RE =
   /^From:\s*([^<\r\n]{1,55}?)(?:\s*<[^>]+>)?\s*$/i;
 
-const EMAIL_ON_WROTE_RE =
-  /^On\s+(.{3,45}?),\s+([^:\r\n]{1,50}?)\s+wrote:\s*$/i;
+const EMAIL_ON_WROTE_COMMA_RE =
+  /^On\s+(.{3,60}),\s+([^,:\r\n<>]{1,50}?)(?:\s*<[^>]+>)?\s+wrote:\s*$/i;
+
+const EMAIL_ON_WROTE_AT_RE =
+  /^On\s+(.{3,60}?\bat\s+\d{1,2}:\d{2}(?:\s*[APap][Mm])?)\s+([^,:\r\n<>]{1,50}?)(?:\s*<[^>]+>)?\s+wrote:\s*$/i;
 
 const PLAIN_SPEAKER_RE =
   /^([A-Za-z][A-Za-z0-9 ._-]{0,35}(?:\s*\([^)\r\n]{1,20}\))?)\s*:\s*(.*)$/;
@@ -141,8 +144,8 @@ function isValidTimestampedSpeaker(speaker: string): boolean {
 function isValidPlainSpeaker(speaker: string): boolean {
   const trimmed = speaker.trim();
   if (!trimmed || trimmed.length > 42) return false;
-  if (/^[-*•\d$]/.test(trimmed)) return false;
-  if (/[$€£\u20B9]/.test(trimmed)) return false;
+  if (/^[-*\u2022\d$]/.test(trimmed)) return false;
+  if (/[$\u20AC\u00A3\u20B9]/.test(trimmed)) return false;
   if (isSpecLabel(trimmed)) return false;
   const wordCount = trimmed.split(/\s+/).length;
   if (wordCount > 4) return false;
@@ -227,7 +230,7 @@ function matchTurnHeader(line: string): HeaderMatch | null {
     };
   }
 
-  m = EMAIL_ON_WROTE_RE.exec(line);
+  m = EMAIL_ON_WROTE_COMMA_RE.exec(line) ?? EMAIL_ON_WROTE_AT_RE.exec(line);
   if (m && isValidTimestampedSpeaker(m[2])) {
     return {
       speaker: m[2].trim().replace(/^.*<([^>]+)>$/, "$1").trim() || m[2].trim(),

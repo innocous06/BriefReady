@@ -5,10 +5,18 @@ import type {
   FieldId,
   SourceRole,
 } from "@/lib/types/brief";
-import { FALLBACK_KEYWORD_ROUTER } from "@/lib/rules/lexicons";
+import {
+  FALLBACK_KEYWORD_ROUTER,
+  findPromptInjectionMatches,
+  findQuarantinedInjectionRanges,
+  overlapsQuarantinedRange,
+} from "@/lib/rules/lexicons";
 import { detectNonProjectInput } from "@/lib/engine/inputQuality";
 import { mapMaskedSpanToOriginal, maskPII } from "@/lib/engine/masker";
-import { scanMaskedText } from "@/lib/engine/scanner";
+import {
+  ANCHORED_REVISIONS_REGEX,
+  scanMaskedText,
+} from "@/lib/engine/scanner";
 import { parseMessageThread } from "@/lib/engine/threadParser";
 import {
   distillThreadForAnalysis,
@@ -40,13 +48,10 @@ const LAUNCH_DEADLINE_CUE_REGEX =
   /\b(?:launch|go\s+live|deadline|due)\b/i;
 
 const ANCHORED_BUDGET_REGEX =
-  /(?:fixed\s+)?budget(?:\s+is|\s+of)?\s*[:\-]?\s*([$€£\u20B9]\s*\d[\d,]*(?:\.\d+)?(?:\s?[kKmM])?)/gi;
+  /(?:(?:fixed|total(?:\s+fixed)?)\s+)?budget(?:\s+is|\s+of)?\s*[:\-]?\s*((?:[$\u20AC\u00A3\u20B9]|(?:Rs\.?|INR|USD|EUR|GBP))\s*\d[\d,]*(?:\.\d+)?(?:\s?[kKmM])?)/gi;
 
 const ANCHORED_DEADLINE_BEFORE_REGEX =
   /(?:launch|go\s+live|deadline|due)(?:\s+(?:is|on|by|date))?\s*[:\-]?\s*$/i;
-
-const ANCHORED_REVISIONS_REGEX =
-  /^\d+\s+(?:rounds?\s+of\s+)?revisions?$/i;
 
 const POST_LAUNCH_SUPPORT_REGEX =
   /\b\d+\s+(?:days?|weeks?|months?)\s+(?:of\s+)?(?:post[- ]?launch\s+)?(?:bug(?:[- ]?fix)?\s+)?(?:support|maintenance)\b/gi;
@@ -170,6 +175,7 @@ export function runRuleOnlyFallback(
   };
 
   const rawScanHints = scanMaskedText(maskedText);
+  const quarantinedRanges = findQuarantinedInjectionRanges(maskedText);
   const scanHints =
     headerRanges.length > 0
       ? rawScanHints.filter((h) => !isInsideThreadHeader(h.start, h.end))
@@ -209,12 +215,18 @@ export function runRuleOnlyFallback(
     if (isInsideThreadHeader(spanStart, spanEnd)) {
       return;
     }
-    markFieldRangeCovered(fieldId, spanStart, spanEnd);
     const clauseSlice = sliceContextClauseWithOffsets(
       maskedText,
       spanStart,
       spanEnd
     );
+    if (
+      overlapsQuarantinedRange(spanStart, spanEnd, quarantinedRanges) ||
+      findPromptInjectionMatches(clauseSlice.clause).length > 0
+    ) {
+      return;
+    }
+    markFieldRangeCovered(fieldId, spanStart, spanEnd);
     const hasNegation =
       findDirectionalNegationMatches(
         clauseSlice.clause,
@@ -411,6 +423,41 @@ export function runRuleOnlyFallback(
         );
       }
     }
+  }
+
+  // Extract descriptive multi-word named pages (e.g., "online pharmacy page") as non-confirmed deliverables/exclusions
+  const NON_PAGE_MODIFIER_WORDS = new Set([
+    "my", "our", "your", "their", "this", "that", "these", "those", "each", "every",
+    "next", "new", "other", "another", "same", "first", "last", "single", "multiple",
+    "main", "full", "simple", "clean", "modern", "basic", "need", "want", "with", "from",
+    "have", "has", "will", "would", "could", "should", "build", "make", "create", "add",
+    "include", "included", "skip", "exclude", "into", "about", "after", "before", "until",
+    "more", "some", "many", "few", "several", "only", "just", "also", "then", "than",
+    "home", "landing", "contact", "pricing",
+  ]);
+  const namedPageRe = /\b([a-z]{3,}(?:-[a-z]{3,})?\s+[a-z]{3,}(?:-[a-z]{3,})?\s+pages?)\b/gi;
+  let pageMatch: RegExpExecArray | null;
+  while ((pageMatch = namedPageRe.exec(maskedText)) !== null) {
+    const rawPhrase = pageMatch[1];
+    const parts = rawPhrase.split(/\s+/);
+    if (
+      parts.length !== 3 ||
+      NON_PAGE_MODIFIER_WORDS.has(parts[0].toLowerCase()) ||
+      NON_PAGE_MODIFIER_WORDS.has(parts[1].toLowerCase())
+    ) {
+      continue;
+    }
+    const pStart = pageMatch.index;
+    const pEnd = pStart + rawPhrase.length;
+    const afterPage = maskedText.slice(pEnd);
+    if (
+      /^\s*:/.test(afterPage) ||
+      isInsideLineHeadingBeforeColon(maskedText, pStart, pEnd) ||
+      overlapsFieldRange("pages_sections", pStart, pEnd)
+    ) {
+      continue;
+    }
+    pushCandidate("pages_sections", rawPhrase, rawPhrase, pStart, pEnd, false);
   }
 
   const fields = evaluateSafetyGuards(

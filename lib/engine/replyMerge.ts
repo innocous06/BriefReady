@@ -13,7 +13,11 @@ import {
 } from "@/lib/types/brief";
 import { FIELD_META_BY_ID } from "@/lib/rules/schema";
 import { maskPII } from "@/lib/engine/masker";
-import { deriveFieldStatus, hasSafetyFlags } from "@/lib/engine/guards";
+import {
+  deriveFieldStatus,
+  hasSafetyFlags,
+  itemsShareCapabilityTarget,
+} from "@/lib/engine/guards";
 import {
   buildPrioritizedQuestions,
   calculateReadiness,
@@ -32,30 +36,6 @@ export const SINGLE_CARDINALITY_MERGE_FIELDS = new Set<FieldId>([
   "revisions",
   "post_launch_support",
 ]);
-
-const REVERSIBLE_CAPABILITY_PATTERNS: ReadonlyArray<{
-  key: string;
-  regex: RegExp;
-}> = [
-  { key: "checkout", regex: /\bcheckout\b/i },
-  { key: "payments", regex: /\bpayments?\b/i },
-  { key: "login", regex: /\blogin\b/i },
-  { key: "auth", regex: /\b(?:auth|authentication)\b/i },
-  { key: "database", regex: /\bdatabase\b/i },
-  { key: "analytics", regex: /\banalytics\b/i },
-  { key: "booking", regex: /\bbooking\b/i },
-  { key: "search", regex: /\bsearch\b/i },
-  { key: "blog", regex: /\bblogs?\b/i },
-  { key: "cms", regex: /\bcms\b/i },
-  {
-    key: "admin_dashboard",
-    regex: /\b(?:admin\s+dashboard|admin\s+panel|dashboard)\b/i,
-  },
-  { key: "ecommerce", regex: /\be-?commerce\b/i },
-  { key: "newsletter", regex: /\bnewsletter\b/i },
-  { key: "forum", regex: /\bforums?\b/i },
-  { key: "shop", regex: /\bshop\b/i },
-];
 
 export interface ReplyMergePreview {
   nextMessageId: string;
@@ -123,14 +103,7 @@ function isCleanPromotionItem(item: VerifiedItem): boolean {
 }
 
 function isSameCapability(a: VerifiedItem, b: VerifiedItem): boolean {
-  const aText = `${a.value} ${a.evidenceSpan}`;
-  const bText = `${b.value} ${b.evidenceSpan}`;
-  for (const cap of REVERSIBLE_CAPABILITY_PATTERNS) {
-    if (cap.regex.test(aText) && cap.regex.test(bText)) {
-      return true;
-    }
-  }
-  return false;
+  return itemsShareCapabilityTarget(a, b);
 }
 
 function isNegatedItem(item: VerifiedItem): boolean {
@@ -630,6 +603,71 @@ export function computeReplyMergePreview(
           action,
           newItemIds: appendedItems.map((i) => i.id),
         });
+      }
+    }
+  }
+
+  // Reconcile cross-field scope capability reversals across pages_sections and core_features
+  const scopePairs: ReadonlyArray<[FieldId, FieldId]> = [
+    ["pages_sections", "core_features"],
+    ["core_features", "pages_sections"],
+  ];
+  for (const [incomingField, peerField] of scopePairs) {
+    const incomingAudit = mergedFields[incomingField];
+    const peerAudit = mergedFields[peerField];
+    if (!incomingAudit || !peerAudit || unlockSet.has(peerField)) continue;
+
+    const newFromReply = incomingAudit.items.filter(
+      (i) => i.sourceMessageId === nextMessageId && !i.isSuperseded && i.status !== "na"
+    );
+    if (newFromReply.length === 0) continue;
+
+    let peerChanged = false;
+    const nextPeerItems = peerAudit.items.map((peerItem) => {
+      if (peerItem.isSuperseded || peerItem.status === "na") return peerItem;
+      if (peerItem.sourceMessageId === nextMessageId) return peerItem;
+      if (peerItem.userEdited || peerItem.auditorOverriddenByUser) return peerItem;
+
+      const peerNeg = isNegatedItem(peerItem);
+      const reversingReply = newFromReply.find((rItem) => {
+        if (!isSameCapability(peerItem, rItem)) return false;
+        const rIsThirdParty = rItem.flags.some((f) =>
+          f.startsWith("third_party_reference:")
+        );
+        if (rIsThirdParty) return false;
+        const rNeg = isNegatedItem(rItem);
+        if (peerNeg && !rNeg && !hasSafetyFlags(rItem.flags)) return true;
+        if (!peerNeg && rNeg) return true;
+        return false;
+      });
+      if (!reversingReply) return peerItem;
+
+      peerChanged = true;
+      return {
+        ...peerItem,
+        preAuthorityStatus: peerItem.preAuthorityStatus ?? peerItem.status,
+        status: "na" as const,
+        isSuperseded: true,
+        supersededByMessageId: nextMessageId,
+      };
+    });
+
+    if (peerChanged) {
+      const updatedPeerAudit: FieldAudit = {
+        fieldId: peerField,
+        status: deriveFieldStatus(nextPeerItems),
+        items: nextPeerItems,
+      };
+      mergedFields[peerField] = updatedPeerAudit;
+      const diffIdx = diffs.findIndex((d) => d.fieldId === peerField);
+      if (diffIdx !== -1) {
+        const prevDiff = diffs[diffIdx];
+        diffs[diffIdx] = {
+          ...prevDiff,
+          afterStatus: updatedPeerAudit.status,
+          afterValue: summarizeFieldValue(updatedPeerAudit),
+          action: prevDiff.action === "unchanged" ? "superseded" : prevDiff.action,
+        };
       }
     }
   }

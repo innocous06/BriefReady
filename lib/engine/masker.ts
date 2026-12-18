@@ -15,6 +15,8 @@ const EMAIL_REGEX = /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g;
 const URL_PROTOCOL_REGEX = /https?:\/\/[^\s<>"')\]}]+/gi;
 const URL_WWW_REGEX =
   /\bwww\.[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}(?:\/[^\s<>"')\]}]*)?/gi;
+const URL_SHORTLINK_REGEX =
+  /\b(?:wa\.me|t\.me|bit\.ly|tinyurl\.com|loom\.com|youtu\.be)\/[^\s<>"')\]}]+/gi;
 
 const PHONE_PAREN_REGEX =
   /(?<![\w$\u20B9\u20AC\u00A3])(?:\+\d{1,3}[\s.-]?)?\(\d{2,4}\)[\s.-]?\d{3,4}[\s.-]?\d{3,4}(?!\d)/g;
@@ -23,7 +25,9 @@ const PHONE_INTL_SEP_REGEX =
 const PHONE_INTL_COMPACT_REGEX =
   /(?<![\w$\u20B9\u20AC\u00A3])\+\d{8,15}(?!\d)/g;
 const PHONE_3_3_4_REGEX =
-  /(?<![\w$\u20B9\u20AC\u00A3./-])\d{3}[\s.-]\d{3}[\s.-]\d{4}(?![\w./-])/g;
+  /(?<![\w$\u20B9\u20AC\u00A3./-])\d{3}[\s.-]\d{3}[\s.-]\d{4}(?![\w/-]|\.\d)/g;
+const PHONE_DOMESTIC_LOCAL_REGEX =
+  /(?<![\w$\u20B9\u20AC\u00A3./-])(?:0\d{3,4}[\s.-]\d{6,7}|0\d{2,4}[\s.-]\d{3,4}[\s.-]\d{3,4}|[6-9]\d{4}[\s.-]\d{5})(?![\w/-]|\.\d)/g;
 
 const DATE_LIKE_REGEX =
   /^(?:\d{4}[-/.]\d{1,2}[-/.]\d{1,2}|\d{1,2}[-/.]\d{1,2}[-/.]\d{2,4})$/;
@@ -36,7 +40,7 @@ function isLikelyPhone(candidate: string, input: string, start: number): boolean
   if (DATE_LIKE_REGEX.test(candidate)) {
     return false;
   }
-  if (start > 0 && /[$€£\u20B9]/.test(input[start - 1])) {
+  if (start > 0 && /[$\u20AC\u00A3\u20B9]/.test(input[start - 1])) {
     return false;
   }
   const digits = candidate.replace(/\D/g, "");
@@ -89,6 +93,13 @@ export function maskPII(input: string): {
     ),
     ...collectRegexMatches(
       input,
+      URL_SHORTLINK_REGEX,
+      "URL",
+      2,
+      stripTrailingUrlPunctuation
+    ),
+    ...collectRegexMatches(
+      input,
       PHONE_PAREN_REGEX,
       "PHONE",
       1,
@@ -114,6 +125,14 @@ export function maskPII(input: string): {
     ...collectRegexMatches(
       input,
       PHONE_3_3_4_REGEX,
+      "PHONE",
+      1,
+      undefined,
+      (val, start) => isLikelyPhone(val, input, start)
+    ),
+    ...collectRegexMatches(
+      input,
+      PHONE_DOMESTIC_LOCAL_REGEX,
       "PHONE",
       1,
       undefined,

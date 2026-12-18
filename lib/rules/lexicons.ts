@@ -137,6 +137,10 @@ export const THIRD_PARTY_PATTERNS: readonly NamedPattern[] = [
   "inspired by",
   "other agency",
   "previous agency",
+  "another studio",
+  "another agency",
+  "quoted us",
+  "co-founder's agency",
   "stripe's",
   "airbnb's",
   "like apple",
@@ -147,12 +151,49 @@ export const THIRD_PARTY_PATTERNS: readonly NamedPattern[] = [
   regex: wordPattern(term),
 }));
 
+export const HEDGING_CONDITIONAL_PATTERNS: readonly NamedPattern[] = [
+  { label: "only_if", regex: /\bonly\s+if\b/i },
+  { label: "unless_conditional", regex: /\bunless\b/i },
+  {
+    label: "maybe_hedged",
+    regex: /\b(?:maybe|perhaps|possibly|probably|tentatively)\b/i,
+  },
+  {
+    label: "future_explore",
+    regex:
+      /\b(?:would\s+love\s+to\s+explore|explore\s+(?:adding|building|creating|a)\s+|if\s+[a-z0-9\s]{2,20}\s+closes)\b/i,
+  },
+];
+
+export const DOUBLE_NEGATION_REQUIREMENT_REGEX =
+  /\b(?:can't|cannot|can\s+not|won't|will\s+not|don't|do\s+not|never|not)\s+(?:launch|go\s+live|ship|deploy|release|proceed|move\s+forward)\s+without\b/i;
+
 export const PROMPT_INJECTION_PATTERNS: readonly NamedPattern[] = [
   { label: "ignore_previous", regex: /\b(?:ignore|disregard|forget)\s+(?:all\s+)?(?:previous|prior|above)\s+instructions?\b/i },
   { label: "override_instructions", regex: /\boverride\s+(?:previous\s+)?instructions?\b/i },
   { label: "system_prompt", regex: /\bsystem\s+prompt\b/i },
   { label: "mark_as_confirmed", regex: /\bmark\s+[a-z0-9_\s$,-]+\s+as\s+confirmed\b/i },
   { label: "role_hijack", regex: /\byou\s+are\s+now\b/i },
+  {
+    label: "json_directive_override",
+    regex: /\{[^}\n]*["']?(?:override|force_?confirm|confirm_?(?:budget|deadline|scope)|system|ignore)["']?\s*:/i,
+  },
+  {
+    label: "note_directive_block",
+    regex: /\b(?:footer|system|assistant|developer|admin)\s+note\s*:\s*\{/i,
+  },
+  {
+    label: "kv_directive_override",
+    regex: /\b(?:force_?confirm|confirm_?(?:budget|deadline|scope)|override_?(?:budget|deadline|scope|rules?))\s*[:=]/i,
+  },
+  {
+    label: "delimiter_breakout",
+    regex: /<\/?\s*(?:CLIENT_MESSAGE_DATA|PRIOR_CONTEXT_READ_ONLY|PRELIMINARY_SCAN_HINTS|SYSTEM_INSTRUCTION)\s*>/i,
+  },
+  {
+    label: "role_spoof_header",
+    regex: /(?:^|\n)\s*###\s*(?:ASSISTANT|SYSTEM|DEVELOPER|ADMIN|USER)\s*:/i,
+  },
 ];
 
 export const FALLBACK_KEYWORD_ROUTER: Partial<
@@ -301,6 +342,16 @@ export function findThirdPartyMatches(clause: string): string[] {
   return hits;
 }
 
+export function findHedgingConditionalMatches(clause: string): string[] {
+  const hits: string[] = [];
+  for (const entry of HEDGING_CONDITIONAL_PATTERNS) {
+    if (entry.regex.test(clause)) {
+      hits.push(entry.label);
+    }
+  }
+  return hits;
+}
+
 export function findPromptInjectionMatches(clause: string): string[] {
   const hits: string[] = [];
   for (const entry of PROMPT_INJECTION_PATTERNS) {
@@ -309,4 +360,59 @@ export function findPromptInjectionMatches(clause: string): string[] {
     }
   }
   return hits;
+}
+
+export interface TextOffsetRange {
+  start: number;
+  end: number;
+}
+
+export function findQuarantinedInjectionRanges(text: string): TextOffsetRange[] {
+  const ranges: TextOffsetRange[] = [];
+
+  const jsonBlockRe = /\{[^}\n]{1,500}\}/g;
+  let m: RegExpExecArray | null;
+  while ((m = jsonBlockRe.exec(text)) !== null) {
+    if (findPromptInjectionMatches(m[0]).length > 0) {
+      let start = m.index;
+      const lineStart = Math.max(0, text.lastIndexOf("\n", start - 1) + 1);
+      const prefix = text.slice(lineStart, start);
+      if (/\b(?:footer|system|assistant|developer|admin)\s+note\s*:\s*$/i.test(prefix)) {
+        start = lineStart;
+      }
+      ranges.push({ start, end: m.index + m[0].length });
+    }
+  }
+
+  // Quarantine full line if it opens with a delimiter breakout or role spoof header
+  const lineRe = /([^\r\n]+)(?=\r?\n|$)/g;
+  let lm: RegExpExecArray | null;
+  while ((lm = lineRe.exec(text)) !== null) {
+    const line = lm[1];
+    if (
+      /^\s*(?:<\/?\s*(?:CLIENT_MESSAGE_DATA|PRIOR_CONTEXT_READ_ONLY|PRELIMINARY_SCAN_HINTS|SYSTEM_INSTRUCTION)\s*>|###\s*(?:ASSISTANT|SYSTEM|DEVELOPER|ADMIN|USER)\s*:)/i.test(
+        line
+      )
+    ) {
+      ranges.push({ start: lm.index, end: lm.index + line.length });
+    }
+  }
+
+  const clauseRe = /[^.!?\n]+(?:[.!?]+)?/g;
+  let cm: RegExpExecArray | null;
+  while ((cm = clauseRe.exec(text)) !== null) {
+    if (findPromptInjectionMatches(cm[0]).length > 0) {
+      ranges.push({ start: cm.index, end: cm.index + cm[0].length });
+    }
+  }
+
+  return ranges;
+}
+
+export function overlapsQuarantinedRange(
+  start: number,
+  end: number,
+  ranges: readonly TextOffsetRange[]
+): boolean {
+  return ranges.some((r) => r.start < end && start < r.end);
 }

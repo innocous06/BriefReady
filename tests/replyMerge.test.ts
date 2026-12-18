@@ -333,4 +333,54 @@ describe("Client Reply Merge Engine (replyMerge.ts & orchestrator)", () => {
     expect(state.analysis!.readinessScore).toBe(beforeScore);
     expect(state.analysis!.messages).toBeUndefined();
   });
+
+  it("supersedes cross-field generic exclusions like 'online pharmacy page' in M4 reversal (E17)", () => {
+    const m1Text =
+      "Need a 3-page veterinary clinic site (Home, Care, Contact) launching 2026-09-20. We don't need an online pharmacy page yet.";
+    const prep1 = prepareRequestForAI(m1Text);
+    const m1 = buildHybridAnalysis(
+      m1Text,
+      [
+        {
+          fieldId: "core_features",
+          value: "Exclude online pharmacy page",
+          polarity: "exclude",
+          proposedStatus: "unclear",
+          evidenceSpan: "We don't need an online pharmacy page yet",
+        },
+      ],
+      prep1
+    );
+
+    const m2Text =
+      "Correction: add the online pharmacy page after all, include it in launch scope.";
+    const prep2 = prepareRequestForAI(m2Text);
+    const m2 = buildHybridAnalysis(
+      m2Text,
+      [
+        {
+          fieldId: "pages_sections",
+          value: "online pharmacy page",
+          polarity: "include",
+          proposedStatus: "confirmed",
+          evidenceSpan: "online pharmacy page",
+        },
+      ],
+      prep2
+    );
+
+    const preview = computeReplyMergePreview(m1, m2);
+    const oldExcl = preview.mergedAnalysis.fields.core_features.items.find(
+      (i) => i.polarity === "exclude"
+    );
+    const activeInc = preview.mergedAnalysis.fields.pages_sections.items.find(
+      (i) =>
+        i.sourceMessageId === "M2" &&
+        i.value.toLowerCase().includes("online pharmacy")
+    );
+    expect(oldExcl?.isSuperseded).toBe(true);
+    expect(oldExcl?.supersededByMessageId).toBe("M2");
+    expect(oldExcl?.status).toBe("na");
+    expect(activeInc?.status).toBe("confirmed");
+  });
 });

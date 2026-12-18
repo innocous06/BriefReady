@@ -409,4 +409,71 @@ describe("Source Authority, Chronology, Capability Reversal & Reducer", () => {
       )
     ).toBe(false);
   });
+
+  it("parses forwarded multi-comma email chains (E13) and supersedes older dates in both chronological directions", () => {
+    const bottomPosted = [
+      "From: Clara Kim <clara@verveatelier.io>",
+      "We need a 3-page interior architecture site (Home, Work, Contact) with a fixed budget of $4,700 and launch on May 5.",
+      "",
+      "On Thu, Dec 17, 2026, Clara Kim wrote:",
+      "Quick update on the schedule - photography ran late so let us push launch to May 18 and add 2 rounds of revisions.",
+      "",
+      "On Fri, Dec 18, 2026, Clara Kim wrote:",
+      "Wait - our final launch target is June 2 so press kit assets align cleanly.",
+    ].join("\n");
+
+    const parsed = parseMessageThread(bottomPosted);
+    expect(parsed.isThread).toBe(true);
+    expect(parsed.turns).toHaveLength(3);
+    expect(parsed.turns.every((t) => t.speaker === "Clara Kim")).toBe(true);
+
+    const fb = runRuleOnlyFallback(bottomPosted);
+    const activeDates = fb.fields.deadline.items.filter(
+      (i) => !i.isSuperseded && i.status !== "na"
+    );
+    expect(activeDates).toHaveLength(1);
+    expect(activeDates[0].evidenceSpan).toBe("June 2");
+
+    // Top-posted newest-first email chain: top reply is newest -> supersedes older quoted dates below
+    const topPosted = [
+      "From: Clara Kim <clara@verveatelier.io>",
+      "Final launch target is June 2 so press kit assets align cleanly.",
+      "",
+      "On Fri, Dec 18, 2026, Clara Kim wrote:",
+      "Quick update - push launch to May 18.",
+      "",
+      "On Thu, Dec 17, 2026, Clara Kim wrote:",
+      "Initial target launch on May 5.",
+    ].join("\n");
+
+    const topFb = runRuleOnlyFallback(topPosted);
+    const topActive = topFb.fields.deadline.items.filter(
+      (i) => !i.isSuperseded && i.status !== "na"
+    );
+    expect(topActive).toHaveLength(1);
+    expect(topActive[0].evidenceSpan).toBe("June 2");
+  });
+
+  it("allows later clean client approval of an earlier freelancer pitch (E15) while keeping unapproved pitches blocked", () => {
+    const thread = [
+      "[12/16/26, 09:00 AM] Client: We need a 4-page specialty coffee site for Copper Kettle Roasters.",
+      "[12/16/26, 09:04 AM] Agency Dev: We can deliver it for $3,900 aiming for 2026-08-15, plus an optional loyalty points system.",
+      "[12/16/26, 09:10 AM] Client: Approved - fixed budget is $3,900 and launch deadline is 2026-08-15, with 2 rounds of revisions.",
+    ].join("\n");
+
+    const fb = runRuleOnlyFallback(thread);
+    expect(fb.fields.budget.status).toBe("confirmed");
+    expect(fb.fields.deadline.status).toBe("confirmed");
+    expect(fb.fields.revisions.status).toBe("confirmed");
+    expect(
+      fb.fields.budget.items.some(
+        (i) => i.sourceSpeaker === "Agency Dev" && i.status === "confirmed"
+      )
+    ).toBe(false);
+    expect(
+      fb.fields.budget.items.some(
+        (i) => i.sourceSpeaker === "Client" && i.status === "confirmed"
+      )
+    ).toBe(true);
+  });
 });

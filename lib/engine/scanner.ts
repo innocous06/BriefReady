@@ -3,11 +3,13 @@ import { FIELD_IDS, type FieldId, type ScanHint } from "@/lib/types/brief";
 import { VAGUE_TERMS_BY_FIELD } from "@/lib/rules/lexicons";
 
 const MONEY_REGEX =
-  /(?:[$€£\u20B9]\s?\d[\d,]*(?:\.\d+)?(?:\s?[kKmM])?|\b\d[\d,]*(?:\.\d+)?\s?(?:USD|INR|EUR|GBP|dollars|rupees|bucks)\b)/gi;
+  /(?:(?:[$\u20AC\u00A3\u20B9]|(?:Rs\.?|INR|USD|EUR|GBP))\s?\d[\d,]*(?:\.\d+)?(?:\s?[kKmM])?|\b\d[\d,]*(?:\.\d+)?\s?(?:USD|INR|EUR|GBP|dollars|rupees|bucks)\b)/gi;
 
 const PAGE_COUNT_REGEX = /\b\d+\s+(?:pages?|sections?|screens?)\b/gi;
 const REVISION_COUNT_REGEX =
   /\b\d+\s+(?:rounds?\s+of\s+revisions?|revisions?)\b/gi;
+export const ANCHORED_REVISIONS_REGEX =
+  /^\d+\s+(?:rounds?\s+of\s+)?revisions?$/i;
 
 function escapeRegex(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");

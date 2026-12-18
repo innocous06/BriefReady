@@ -37,6 +37,10 @@ export const CHAR_MAP: Readonly<Record<string, string>> = {
   "\u200A": " ",
   "\u202F": " ",
   "\u3000": " ",
+  "\u200B": "",
+  "\u200C": "",
+  "\u200D": "",
+  "\uFEFF": "",
 };
 
 function isHighSurrogate(code: number): boolean {
@@ -231,11 +235,10 @@ function findNormalizedExactMatches(
   return matches;
 }
 
-export function verifyQuoteInMaskedText(
+export function findAllQuoteMatchesInMaskedText(
   maskedText: string,
-  evidenceSpan: string,
-  claimedRanges: readonly TextRange[] = []
-): QuoteMatch | null {
+  evidenceSpan: string
+): QuoteMatch[] {
   let matches = findRawExactMatches(maskedText, evidenceSpan, true);
   if (matches.length === 0) {
     matches = findNormalizedExactMatches(maskedText, evidenceSpan, true);
@@ -246,6 +249,15 @@ export function verifyQuoteInMaskedText(
   if (matches.length === 0) {
     matches = findNormalizedExactMatches(maskedText, evidenceSpan, false);
   }
+  return matches;
+}
+
+export function verifyQuoteInMaskedText(
+  maskedText: string,
+  evidenceSpan: string,
+  claimedRanges: readonly TextRange[] = []
+): QuoteMatch | null {
+  const matches = findAllQuoteMatchesInMaskedText(maskedText, evidenceSpan);
   if (matches.length === 0) {
     return null;
   }
@@ -446,7 +458,7 @@ export function evidenceSupportsClaim(value: string, quote: string): boolean {
 
   const quoteWords = normQuote
     .toLowerCase()
-    .match(/[a-z0-9$€£\u20B9]+/g) ?? [];
+    .match(/[a-z0-9$\u20AC\u00A3\u20B9]+/g) ?? [];
   if (quoteWords.length === 0) return false;
   if (quoteWords.length >= 8) return true;
 

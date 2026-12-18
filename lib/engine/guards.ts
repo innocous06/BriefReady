@@ -1,3 +1,4 @@
+import * as chrono from "chrono-node";
 import {
   FIELD_IDS,
   type FieldAudit,
@@ -11,10 +12,14 @@ import {
 } from "@/lib/types/brief";
 import { FIELD_META_BY_ID } from "@/lib/rules/schema";
 import {
+  DOUBLE_NEGATION_REQUIREMENT_REGEX,
+  findHedgingConditionalMatches,
   findNegationMatches,
   findPromptInjectionMatches,
+  findQuarantinedInjectionRanges,
   findThirdPartyMatches,
   findVagueMatchesInSpan,
+  overlapsQuarantinedRange,
 } from "@/lib/rules/lexicons";
 import { mapMaskedSpanToOriginal, unmaskText } from "@/lib/engine/masker";
 import {
@@ -23,6 +28,7 @@ import {
 } from "@/lib/engine/threadDistiller";
 import {
   evidenceSupportsClaim,
+  findAllQuoteMatchesInMaskedText,
   sliceContextClause,
   sliceContextClauseWithOffsets,
   verifyQuoteInMaskedText,
@@ -104,6 +110,137 @@ const SINGLE_CARDINALITY_OVERRIDE_FIELDS = new Set<FieldId>([
   "definition_of_done",
 ]);
 
+const CAPABILITY_STOPWORDS = new Set([
+  "the", "and", "for", "with", "but", "not", "don", "dont", "doesn", "doesnt",
+  "won", "wont", "isn", "isnt", "page", "pages", "section", "sections",
+  "feature", "features", "module", "modules", "website", "site", "app",
+  "launch", "scope", "phase", "version", "yet", "now", "need", "needed",
+  "want", "wanted", "after", "all", "add", "added", "include", "included",
+  "including", "skip", "skipped", "exclude", "excluded", "excluding",
+  "without", "please", "correction", "update", "also", "our", "this", "that",
+  "into", "have", "has", "just", "only", "very", "some", "more", "less",
+  "actually", "still", "any", "can", "will", "would", "should", "could",
+  "deferred", "required", "using", "client",
+]);
+
+function extractCapabilityTokens(text: string): string[] {
+  const words = text.toLowerCase().match(/[a-z0-9]+/g) ?? [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const w of words) {
+    if (w.length < 3 || CAPABILITY_STOPWORDS.has(w)) continue;
+    const norm = w.length > 4 && w.endsWith("ies")
+      ? `${w.slice(0, -3)}y`
+      : w.length > 4 && w.endsWith("s") && !w.endsWith("ss")
+        ? w.slice(0, -1)
+        : w;
+    if (!seen.has(norm)) {
+      seen.add(norm);
+      out.push(norm);
+    }
+  }
+  return out;
+}
+
+export function itemsShareCapabilityTarget(
+  a: { value: string; evidenceSpan: string },
+  b: { value: string; evidenceSpan: string }
+): boolean {
+  const aText = `${a.value} ${a.evidenceSpan}`;
+  const bText = `${b.value} ${b.evidenceSpan}`;
+  for (const cap of REVERSIBLE_CAPABILITY_PATTERNS) {
+    if (cap.regex.test(aText) && cap.regex.test(bText)) {
+      return true;
+    }
+  }
+
+  const aTokens = extractCapabilityTokens(aText);
+  const bTokens = extractCapabilityTokens(bText);
+  if (aTokens.length === 0 || bTokens.length === 0) return false;
+
+  const bSet = new Set(bTokens);
+  const shared = aTokens.filter((t) => bSet.has(t));
+  if (shared.length >= 2) return true;
+  if (
+    shared.length === 1 &&
+    aTokens.length === 1 &&
+    bTokens.length === 1 &&
+    shared[0].length >= 5
+  ) {
+    return true;
+  }
+  return false;
+}
+
+function normalizeScalarForGovernance(value: string): string {
+  const isoMatch = value.match(/\((\d{4}-\d{2}-\d{2})\)/);
+  if (isoMatch) return isoMatch[1];
+  return value.replace(/\s+/g, " ").trim().toLowerCase();
+}
+
+function valuesMatchForGovernance(a: VerifiedItem, b: VerifiedItem): boolean {
+  const normA = normalizeScalarForGovernance(a.value);
+  const normB = normalizeScalarForGovernance(b.value);
+  if (normA === normB) return true;
+  const spanA = a.evidenceSpan.replace(/\s+/g, " ").trim().toLowerCase();
+  const spanB = b.evidenceSpan.replace(/\s+/g, " ").trim().toLowerCase();
+  return Boolean(spanA && spanA === spanB);
+}
+
+const DATE_WITH_CALENDAR_RE =
+  /(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec|\d{1,4}[\/-]\d{1,2}[\/-]\d{2,4}|\b20\d{2}\b)/i;
+
+function computeTurnChronologicalOrder(
+  turns: readonly MessageTurn[]
+): Map<string, number> {
+  const rankMap = new Map<string, number>();
+  const parsedDates: Array<{ index: number; id: string; ms: number | null }> =
+    turns.map((t) => {
+      if (!t.timestamp || !DATE_WITH_CALENDAR_RE.test(t.timestamp)) {
+        return { index: t.index, id: t.id, ms: null };
+      }
+      const cleanedTs = t.timestamp.replace(/\s+at\s+/i, " ");
+      const dt = chrono.parseDate(cleanedTs);
+      const ms = dt ? dt.getTime() : Date.parse(cleanedTs);
+      return {
+        index: t.index,
+        id: t.id,
+        ms: Number.isFinite(ms) ? ms : null,
+      };
+    });
+
+  const withDates = parsedDates.filter((p) => p.ms !== null);
+  let asc = 0;
+  let desc = 0;
+  for (let i = 1; i < withDates.length; i += 1) {
+    const prev = withDates[i - 1].ms!;
+    const curr = withDates[i].ms!;
+    if (curr > prev) asc += 1;
+    else if (curr < prev) desc += 1;
+  }
+
+  // Strictly descending timestamps indicate top-posted newest-first email chains
+  if (desc > 0 && asc === 0) {
+    const maxTs = Math.max(...withDates.map((p) => p.ms!));
+    const firstDatedIdx = withDates[0].index;
+    for (const p of parsedDates) {
+      if (p.ms !== null) {
+        rankMap.set(p.id, p.ms);
+      } else if (p.index < firstDatedIdx) {
+        rankMap.set(p.id, maxTs + (firstDatedIdx - p.index));
+      } else {
+        rankMap.set(p.id, -p.index);
+      }
+    }
+    return rankMap;
+  }
+
+  for (const t of turns) {
+    rankMap.set(t.id, t.index);
+  }
+  return rankMap;
+}
+
 function findTurnForOffset(
   origStart: number,
   turns: readonly MessageTurn[]
@@ -180,6 +317,9 @@ export function findDirectionalNegationMatches(
 ): string[] {
   const pieces = splitClauseByConnectors(clause);
   if (pieces.length === 1) {
+    if (DOUBLE_NEGATION_REQUIREMENT_REGEX.test(clause)) {
+      return [];
+    }
     return findNegationMatches(clause);
   }
 
@@ -190,12 +330,20 @@ export function findDirectionalNegationMatches(
     targetIdx = 0;
   }
 
-  const hits = new Set<string>(findNegationMatches(pieces[targetIdx].text));
+  const targetText = pieces[targetIdx].text;
+  if (DOUBLE_NEGATION_REQUIREMENT_REGEX.test(targetText)) {
+    return [];
+  }
+
+  const hits = new Set<string>(findNegationMatches(targetText));
 
   let idx = targetIdx;
   while (idx > 0 && pieces[idx].separatorBefore === "with") {
     const prev = pieces[idx - 1];
     if (/,\s*$/.test(prev.text)) {
+      break;
+    }
+    if (DOUBLE_NEGATION_REQUIREMENT_REGEX.test(prev.text)) {
       break;
     }
     for (const h of findNegationMatches(prev.text)) {
@@ -400,6 +548,7 @@ export function applyThreadGovernanceToFields(
   for (const t of turns) {
     turnById.set(t.id, t);
   }
+  const turnRankById = computeTurnChronologicalOrder(turns);
 
   // Step 1: Stamp speaker roles and enforce source-authority gate
   const authorityFields = {} as Record<FieldId, FieldAudit>;
@@ -482,6 +631,59 @@ export function applyThreadGovernanceToFields(
     };
   }
 
+  // Step 1.5: Later clean client turn approving an earlier non-client pitch on single-cardinality fields
+  for (const fieldId of FIELD_IDS) {
+    if (!SINGLE_CARDINALITY_OVERRIDE_FIELDS.has(fieldId)) continue;
+    const audit = authorityFields[fieldId];
+    if (!audit || audit.status === "na") continue;
+
+    const cleanClientItems = audit.items.filter(
+      (i) =>
+        !i.userEdited &&
+        !i.auditorOverriddenByUser &&
+        !i.isSuperseded &&
+        i.status !== "na" &&
+        i.polarity === "include" &&
+        i.sourceRole === "client" &&
+        i.sourceMessageId &&
+        !hasSafetyFlags(i.flags)
+    );
+    if (cleanClientItems.length === 0) continue;
+
+    let changed = false;
+    const nextItems = audit.items.map((item) => {
+      if (item.userEdited || item.auditorOverriddenByUser) return item;
+      if (item.isSuperseded || item.status === "na") return item;
+      const isNonClientBlocked =
+        item.sourceRole !== "client" &&
+        item.flags.some((f) => f.startsWith("non_client_speaker:"));
+      if (!isNonClientBlocked || !item.sourceMessageId) return item;
+
+      const ncRank = turnRankById.get(item.sourceMessageId) ?? -1;
+      const approver = cleanClientItems.find((c) => {
+        const cRank = turnRankById.get(c.sourceMessageId!) ?? -1;
+        return cRank > ncRank && valuesMatchForGovernance(item, c);
+      });
+      if (!approver) return item;
+      changed = true;
+      return {
+        ...item,
+        preAuthorityStatus: item.preAuthorityStatus ?? item.status,
+        status: "na" as const,
+        isSuperseded: true,
+        supersededByMessageId: approver.sourceMessageId,
+      };
+    });
+
+    if (changed) {
+      authorityFields[fieldId] = {
+        fieldId,
+        status: deriveFieldStatus(nextItems),
+        items: nextItems,
+      };
+    }
+  }
+
   // Step 2a: Cross-turn chronological override on single-cardinality fields
   for (const fieldId of FIELD_IDS) {
     if (!SINGLE_CARDINALITY_OVERRIDE_FIELDS.has(fieldId)) continue;
@@ -490,7 +692,7 @@ export function applyThreadGovernanceToFields(
 
     const clientCandidates = audit.items.filter((item) => {
       if (item.userEdited || item.auditorOverriddenByUser) return false;
-      if (item.status === "na" || item.polarity === "exclude") return false;
+      if (item.status === "na" || item.isSuperseded || item.polarity === "exclude") return false;
       if (item.sourceRole !== "client" || !item.sourceMessageId) return false;
       return !item.flags.some(
         (f) =>
@@ -508,29 +710,28 @@ export function applyThreadGovernanceToFields(
       cleanNewestCandidates.length > 0 ? cleanNewestCandidates : clientCandidates;
     if (pool.length < 2 && clientCandidates.length < 2) continue;
 
-    let maxTurnIdx = -1;
+    let maxTurnRank = Number.NEGATIVE_INFINITY;
     let maxTurnId = "";
     for (const item of pool) {
-      const idx = turnById.get(item.sourceMessageId!)?.index ?? -1;
-      if (idx > maxTurnIdx) {
-        maxTurnIdx = idx;
+      const rank = turnRankById.get(item.sourceMessageId!) ?? -1;
+      if (rank > maxTurnRank) {
+        maxTurnRank = rank;
         maxTurnId = item.sourceMessageId!;
       }
     }
-    if (maxTurnIdx <= 0 || !maxTurnId) continue;
+    if (!Number.isFinite(maxTurnRank) || !maxTurnId) continue;
 
     const latestItems = pool.filter(
-      (item) => (turnById.get(item.sourceMessageId!)?.index ?? -1) === maxTurnIdx
+      (item) => (turnRankById.get(item.sourceMessageId!) ?? -1) === maxTurnRank
     );
     const latestNormalizedValues = new Set(
       latestItems.map((i) => i.value.trim().toLowerCase())
     );
 
     const hasEarlierDistinct = clientCandidates.some((item) => {
-      const idx = turnById.get(item.sourceMessageId!)?.index ?? -1;
+      const rank = turnRankById.get(item.sourceMessageId!) ?? -1;
       return (
-        idx >= 0 &&
-        idx < maxTurnIdx &&
+        rank < maxTurnRank &&
         !latestNormalizedValues.has(item.value.trim().toLowerCase())
       );
     });
@@ -539,7 +740,7 @@ export function applyThreadGovernanceToFields(
     const updatedItems = audit.items.map((item) => {
       if (item.userEdited || item.auditorOverriddenByUser) return item;
       if (item.sourceRole !== "client" || !item.sourceMessageId) return item;
-      if (item.status === "na" || item.polarity === "exclude") return item;
+      if (item.status === "na" || item.isSuperseded || item.polarity === "exclude") return item;
       if (
         item.flags.some(
           (f) =>
@@ -551,10 +752,9 @@ export function applyThreadGovernanceToFields(
       ) {
         return item;
       }
-      const idx = turnById.get(item.sourceMessageId)?.index ?? -1;
+      const rank = turnRankById.get(item.sourceMessageId) ?? -1;
       if (
-        idx >= 0 &&
-        idx < maxTurnIdx &&
+        rank < maxTurnRank &&
         !latestNormalizedValues.has(item.value.trim().toLowerCase())
       ) {
         return {
@@ -577,76 +777,78 @@ export function applyThreadGovernanceToFields(
 
   // Step 2b: Cross-turn capability reversal on core_features & pages_sections
   const scopeFieldIds: FieldId[] = ["core_features", "pages_sections"];
-  for (const cap of REVERSIBLE_CAPABILITY_PATTERNS) {
-    const matched: Array<{
-      fieldId: FieldId;
-      item: VerifiedItem;
-      turnIdx: number;
-      isNegated: boolean;
-    }> = [];
+  const scopeEntries: Array<{
+    fieldId: FieldId;
+    item: VerifiedItem;
+    turnRank: number;
+    isNegated: boolean;
+  }> = [];
 
-    for (const fieldId of scopeFieldIds) {
-      const audit = authorityFields[fieldId];
-      if (!audit || audit.status === "na") continue;
-      for (const item of audit.items) {
-        if (item.userEdited || item.auditorOverriddenByUser) continue;
-        if (item.status === "na" || item.isSuperseded) continue;
-        if (item.sourceRole !== "client" || !item.sourceMessageId) continue;
-        if (
-          item.flags.some(
-            (f) =>
-              f.startsWith("third_party_reference:") ||
-              f.startsWith("non_client_speaker:")
-          )
-        ) {
-          continue;
-        }
-        if (!cap.regex.test(item.value) && !cap.regex.test(item.evidenceSpan)) {
-          continue;
-        }
-        const turnIdx = turnById.get(item.sourceMessageId)?.index ?? -1;
-        if (turnIdx < 0) continue;
-        const isNegated =
-          item.polarity === "exclude" ||
-          item.flags.some((f) => f.startsWith("check_negation:"));
-        matched.push({ fieldId, item, turnIdx, isNegated });
+  for (const fieldId of scopeFieldIds) {
+    const audit = authorityFields[fieldId];
+    if (!audit || audit.status === "na") continue;
+    for (const item of audit.items) {
+      if (item.userEdited || item.auditorOverriddenByUser) continue;
+      if (item.status === "na" || item.isSuperseded) continue;
+      if (item.sourceRole !== "client" || !item.sourceMessageId) continue;
+      if (
+        item.flags.some(
+          (f) =>
+            f.startsWith("third_party_reference:") ||
+            f.startsWith("non_client_speaker:")
+        )
+      ) {
+        continue;
       }
+      const turnRank = turnRankById.get(item.sourceMessageId);
+      if (turnRank === undefined) continue;
+      const isNegated =
+        item.polarity === "exclude" ||
+        item.flags.some((f) => f.startsWith("check_negation:"));
+      scopeEntries.push({ fieldId, item, turnRank, isNegated });
     }
+  }
 
-    const hasPos = matched.some((m) => !m.isNegated);
-    const hasNeg = matched.some((m) => m.isNegated);
+  const targetIdSet = new Set<string>();
+  const supersededByMap = new Map<string, string>();
+  for (const anchor of scopeEntries) {
+    const cluster = scopeEntries.filter((e) =>
+      itemsShareCapabilityTarget(anchor.item, e.item)
+    );
+    const hasPos = cluster.some((m) => !m.isNegated);
+    const hasNeg = cluster.some((m) => m.isNegated);
     if (!hasPos || !hasNeg) continue;
 
-    const maxTurnIdx = Math.max(...matched.map((m) => m.turnIdx));
-    const latestOnCap = matched.filter((m) => m.turnIdx === maxTurnIdx);
-    const latestAllPositive = latestOnCap.every((m) => !m.isNegated);
-    const latestAllNegative = latestOnCap.every((m) => m.isNegated);
-    if (!latestAllPositive && !latestAllNegative) {
-      // Conflicting polarities within the same latest turn stay a contradiction
-      continue;
-    }
+    const maxRank = Math.max(...cluster.map((m) => m.turnRank));
+    const latestOnCap = cluster.filter((m) => m.turnRank === maxRank);
+    const latestAllPos = latestOnCap.every((m) => !m.isNegated);
+    const latestAllNeg = latestOnCap.every((m) => m.isNegated);
+    if (!latestAllPos && !latestAllNeg) continue;
 
-    const targetIdSet = new Set<string>();
     const supTurnId = latestOnCap[0].item.sourceMessageId!;
-    for (const m of matched) {
-      if (m.turnIdx < maxTurnIdx && m.isNegated !== latestOnCap[0].isNegated) {
-        targetIdSet.add(`${m.fieldId}:${m.item.id}`);
+    for (const m of cluster) {
+      if (m.turnRank < maxRank && m.isNegated !== latestOnCap[0].isNegated) {
+        const key = `${m.fieldId}:${m.item.id}`;
+        targetIdSet.add(key);
+        supersededByMap.set(key, supTurnId);
       }
     }
-    if (targetIdSet.size === 0) continue;
+  }
 
+  if (targetIdSet.size > 0) {
     for (const fieldId of scopeFieldIds) {
       const audit = authorityFields[fieldId];
       let changed = false;
       const nextItems = audit.items.map((item) => {
-        if (!targetIdSet.has(`${fieldId}:${item.id}`)) return item;
+        const key = `${fieldId}:${item.id}`;
+        if (!targetIdSet.has(key)) return item;
         changed = true;
         return {
           ...item,
           preAuthorityStatus: item.preAuthorityStatus ?? item.status,
           status: "na" as const,
           isSuperseded: true,
-          supersededByMessageId: supTurnId,
+          supersededByMessageId: supersededByMap.get(key),
         };
       });
       if (changed) {
@@ -709,8 +911,29 @@ export function evaluateSafetyGuards(
     {} as Record<FieldId, Set<string>>
   );
 
+  const quarantinedRanges = findQuarantinedInjectionRanges(maskedText);
+  const isThreadMode = Boolean(
+    options?.thread?.isThread && options.thread.turns.length > 0
+  );
+  const projectOrigStart = (maskedStart: number, maskedEnd: number) => {
+    const mappedMask = mapMaskedSpanToOriginal(
+      maskedStart,
+      maskedEnd,
+      replacements,
+      options?.distilledSegments ? undefined : originalText
+    );
+    return options?.distilledSegments
+      ? mapDistilledSpanToOriginal(
+          mappedMask.origStart,
+          mappedMask.origEnd,
+          options.distilledSegments,
+          originalText
+        )
+      : mappedMask;
+  };
+
   rawItems.forEach((raw, idx) => {
-    const match =
+    let match =
       typeof raw.expectedStart === "number" &&
       typeof raw.expectedEnd === "number" &&
       raw.expectedStart >= 0 &&
@@ -725,6 +948,66 @@ export function evaluateSafetyGuards(
         : verifyQuoteInMaskedText(maskedText, raw.evidenceSpan, claimedRanges);
     if (!match) {
       return;
+    }
+
+    // In Hybrid thread mode, if an affirmative item matched an earlier non-client pitch
+    // while the same exact verbatim span appears in a later clean client turn, attribute to the client turn.
+    if (
+      isThreadMode &&
+      mode === "hybrid" &&
+      raw.proposedStatus === "confirmed" &&
+      raw.polarity === "include" &&
+      typeof raw.expectedStart !== "number"
+    ) {
+      const initialOrig = projectOrigStart(match.start, match.end);
+      const initialTurn = findTurnForOffset(
+        initialOrig.origStart,
+        options!.thread!.turns
+      );
+      if (initialTurn && initialTurn.role !== "client") {
+        const allMatches = findAllQuoteMatchesInMaskedText(
+          maskedText,
+          raw.evidenceSpan
+        );
+        const clientAlt = allMatches.find((cand) => {
+          if (cand.start <= match!.start) return false;
+          const overlapsClaimed = claimedRanges.some(
+            (r) => r.start < cand.end && cand.start < r.end
+          );
+          if (overlapsClaimed) return false;
+          const candOrig = projectOrigStart(cand.start, cand.end);
+          const candTurn = findTurnForOffset(
+            candOrig.origStart,
+            options!.thread!.turns
+          );
+          if (!candTurn || candTurn.role !== "client") return false;
+          if (
+            typeof candTurn.bodyStart === "number" &&
+            candOrig.origEnd <= candTurn.bodyStart
+          ) {
+            return false;
+          }
+          const cs = sliceContextClauseWithOffsets(
+            maskedText,
+            cand.start,
+            cand.end
+          );
+          if (cs.clause.trim().endsWith("?")) return false;
+          if (
+            overlapsQuarantinedRange(cand.start, cand.end, quarantinedRanges) ||
+            findPromptInjectionMatches(cs.clause).length > 0 ||
+            findThirdPartyMatches(cs.clause).length > 0 ||
+            findDirectionalNegationMatches(cs.clause, cs.relStart, cs.relEnd)
+              .length > 0
+          ) {
+            return false;
+          }
+          return true;
+        });
+        if (clientAlt) {
+          match = clientAlt;
+        }
+      }
     }
 
     const overlapsInField = grouped[raw.fieldId].some(
@@ -745,28 +1028,23 @@ export function evaluateSafetyGuards(
     );
     const contextClause = clauseSlice.clause;
 
-    if (findPromptInjectionMatches(contextClause).length > 0) {
+    if (
+      overlapsQuarantinedRange(match.start, match.end, quarantinedRanges) ||
+      findPromptInjectionMatches(contextClause).length > 0
+    ) {
       return;
     }
 
-    const mappedMask = mapMaskedSpanToOriginal(
-      match.start,
-      match.end,
-      replacements,
-      options?.distilledSegments ? undefined : originalText
-    );
-    const { origStart, origEnd } = options?.distilledSegments
-      ? mapDistilledSpanToOriginal(
-          mappedMask.origStart,
-          mappedMask.origEnd,
-          options.distilledSegments,
-          originalText
-        )
-      : mappedMask;
+    const { origStart, origEnd } = projectOrigStart(match.start, match.end);
 
-    if (options?.thread?.isThread && options.thread.turns.length > 0) {
-      const turn = findTurnForOffset(origStart, options.thread.turns);
-      if (turn && typeof turn.bodyStart === "number" && origEnd <= turn.bodyStart) {
+    let resolvedTurn: MessageTurn | undefined;
+    if (isThreadMode) {
+      resolvedTurn = findTurnForOffset(origStart, options!.thread!.turns);
+      if (
+        resolvedTurn &&
+        typeof resolvedTurn.bodyStart === "number" &&
+        origEnd <= resolvedTurn.bodyStart
+      ) {
         return;
       }
     }
@@ -809,8 +1087,14 @@ export function evaluateSafetyGuards(
       flags.push(`third_party_reference:${hit}`);
     }
 
+    const hedgeHits = findHedgingConditionalMatches(contextClause);
+    for (const hit of hedgeHits) {
+      flags.push(`conditional_hedging:${hit}`);
+    }
+
     const flagged = hasSafetyFlags(flags);
-    const dedupeKey = `${normalizedVal}::${flagged ? "flagged" : "clean"}::${raw.polarity}`;
+    const roleDedupePrefix = isThreadMode ? `${resolvedTurn?.role ?? "unknown"}::` : "";
+    const dedupeKey = `${roleDedupePrefix}${normalizedVal}::${flagged ? "flagged" : "clean"}::${raw.polarity}`;
     if (seenNormalizedByField[raw.fieldId].has(dedupeKey)) {
       return;
     }
@@ -854,10 +1138,6 @@ export function evaluateSafetyGuards(
       isOutOfScope: raw.polarity === "exclude",
     });
   });
-
-  const isThreadMode = Boolean(
-    options?.thread?.isThread && options.thread.turns.length > 0
-  );
 
   const fields = {} as Record<FieldId, FieldAudit>;
   for (const fieldId of FIELD_IDS) {

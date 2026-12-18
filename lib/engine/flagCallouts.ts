@@ -39,6 +39,7 @@ function priorityForFlag(flag: string): number {
   if (flag.startsWith("superseded_earlier_turn:")) return 25;
   if (flag.startsWith("check_negation:")) return 80;
   if (flag.startsWith("third_party_reference:")) return 70;
+  if (flag.startsWith("conditional_hedging:")) return 68;
   if (flag.startsWith("scope_too_broad:")) return 60;
   if (flag === "weak_evidence_citation" || flag === "weak_evidence") return 55;
   if (flag.startsWith("auditor_implicit_assumption")) return 65;
@@ -151,6 +152,17 @@ export function getFlagCallout(
       title: ref ? `External reference (${ref})` : "Third-party reference",
       risk: "Mentions a competitor site or past agency -- does not confirm your own scope or pricing.",
       decide: "Ask if this referenced feature or figure applies to your build and budget.",
+    };
+  }
+
+  if (flag.startsWith("conditional_hedging:")) {
+    const cue = flag.slice("conditional_hedging:".length).trim();
+    return {
+      flag,
+      severity,
+      title: cue ? `Conditional / tentative phrasing (${cue})` : "Conditional phrasing",
+      risk: "Depends on an unconfirmed future condition or tentative phrasing rather than a firm commitment.",
+      decide: "Confirm whether this requirement is locked for Phase 1 or deferred out of scope.",
     };
   }
 
