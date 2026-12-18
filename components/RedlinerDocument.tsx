@@ -846,7 +846,11 @@ export function RedlinerDocument({
                     </span>
                   ) : activeItem.auditorVerdict === "downgrade" ? (
                     <span className="inline-flex items-center gap-1 rounded-full border border-[#9E6118]/35 bg-[#F4E9D8] px-2 py-0.5 font-mono text-[10px] font-medium text-[#8F5512] dark:border-[#E0A055]/35 dark:bg-[#E0A055]/18 dark:text-[#E0A055]">
-                      Auditor downgraded (Pass 1 Confirmed -&gt; Unclear)
+                      Auditor downgraded (Pass 1 Confirmed -&gt; Unclear
+                      {typeof activeItem.auditorConfidence === "number"
+                        ? ` | ${Math.round(activeItem.auditorConfidence * 100)}% conf`
+                        : ""}
+                      )
                     </span>
                   ) : activeItem.status === "confirmed" &&
                     activeItem.auditorVerdict === "keep" ? (

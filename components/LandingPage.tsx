@@ -12,6 +12,7 @@ import { parseMessageThread } from "@/lib/engine/threadParser";
 import { useBriefReadyTheme } from "@/lib/theme";
 import { IntroLoader } from "@/components/IntroLoader";
 import { ParallaxRidges } from "@/components/ParallaxRidges";
+import { PipelineOverview } from "@/components/PipelineOverview";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 
@@ -545,6 +546,9 @@ export function LandingPage() {
             </div>
           </div>
         </section>
+
+        {/* How It Works & Workspace Signal Decoder */}
+        <PipelineOverview />
       </main>
 
       <footer className="mt-auto shrink-0 border-t border-border/80 bg-background/60">

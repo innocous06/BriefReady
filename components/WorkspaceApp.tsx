@@ -316,6 +316,7 @@ export function WorkspaceApp() {
           type: "APPLY_AUDITOR_VERDICTS",
           verdicts: auditRes.verdicts,
           source: auditRes.source,
+          backend: auditRes.backend,
           status: auditRes.status,
           durationMs: auditRes.durationMs,
           notice: auditRes.notice,
@@ -1234,6 +1235,11 @@ export function WorkspaceApp() {
                                 <span className="rounded-full border border-[#9E6118]/35 bg-[#F4E9D8] px-2 py-0.5 font-mono text-[10px] text-[#8F5512] dark:border-[#E0A055]/35 dark:bg-[#E0A055]/18 dark:text-[#E0A055]">
                                   Pass 1 Confirmed -&gt; Pass 2 Unclear
                                 </span>
+                                {typeof item.auditorConfidence === "number" ? (
+                                  <span className="font-mono text-[10px] text-muted-foreground tabular-nums">
+                                    {Math.round(item.auditorConfidence * 100)}% conf
+                                  </span>
+                                ) : null}
                               </div>
                               {item.auditorReason ? (
                                 <p className="text-[11px] text-muted-foreground">
