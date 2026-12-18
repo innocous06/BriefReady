@@ -478,8 +478,10 @@ export function evidenceSupportsClaim(value: string, quote: string): boolean {
   }
 
   // Quote contains only stopwords or digits: require numeric or multi-char lexical overlap
-  const quoteNums = normQuote.match(/\d+/g) ?? [];
-  const valueNums = new Set(normValue.match(/\d+/g) ?? []);
+  const compactQuoteDigits = normQuote.replace(/(\d),(?=\d)/g, "$1");
+  const compactValueDigits = normValue.replace(/(\d),(?=\d)/g, "$1");
+  const quoteNums = compactQuoteDigits.match(/\d+/g) ?? [];
+  const valueNums = new Set(compactValueDigits.match(/\d+/g) ?? []);
   if (quoteNums.some((n) => valueNums.has(n))) {
     return true;
   }

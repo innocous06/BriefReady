@@ -73,6 +73,16 @@ describe("verifier", () => {
     expect(evidenceSupportsClaim("Site link", "[URL_1]")).toBe(true);
   });
 
+  it("matches comma-formatted numbers against unformatted numbers while rejecting mismatched digits", () => {
+    expect(evidenceSupportsClaim("4200", "$4,200")).toBe(true);
+    expect(evidenceSupportsClaim("250000", "Rs. 2,50,000")).toBe(true);
+    expect(evidenceSupportsClaim("250000", "2,50,000")).toBe(true);
+    expect(evidenceSupportsClaim("1250000", "1,250,000")).toBe(true);
+
+    expect(evidenceSupportsClaim("4200", "$4,500")).toBe(false);
+    expect(evidenceSupportsClaim("15", "25")).toBe(false);
+  });
+
   it("disambiguates duplicate substrings using claimedRanges", () => {
     const masked = "Need 5 pages initially. Maybe 5 pages is enough.";
     const first = verifyQuoteInMaskedText(masked, "5 pages", []);
