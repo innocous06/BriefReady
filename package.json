@@ -12,6 +12,8 @@
     "eval:auditor": "npx tsx eval/run-auditor-eval.ts",
     "eval:threads": "npx tsx eval/run-thread-eval.ts",
     "eval:merge": "npx tsx eval/run-merge-eval.ts",
+    "eval:edge:local": "npx tsx eval/run-edge-eval.ts --local-only",
+    "eval:edge": "npx tsx eval/run-edge-eval.ts",
     "preview:cf": "opennextjs-cloudflare build && opennextjs-cloudflare preview",
     "deploy:cf": "opennextjs-cloudflare build && opennextjs-cloudflare deploy"
   },

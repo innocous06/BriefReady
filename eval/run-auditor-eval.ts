@@ -2,7 +2,10 @@ import fs from "node:fs";
 import path from "node:path";
 import { performance } from "node:perf_hooks";
 import { runLocalAuditorPass } from "../lib/engine/auditor";
-import { auditConfirmedItemsWithGemini } from "../lib/ai/gemini";
+import {
+  auditConfirmedItemsWithDecision2,
+  DEFAULT_INTERACTIVE_TIMEOUT_MS,
+} from "../lib/ai/decision2";
 import type { AuditVerdictItem, FieldId, VerifiedItem } from "../lib/types/brief";
 
 interface StressCaseItem {
@@ -23,7 +26,7 @@ interface StressCase {
 }
 
 interface AuditorEvalMetrics {
-  mode: "local_auditor" | "hybrid_auditor";
+  mode: "local_auditor" | "decision2_auditor";
   casesRun: number;
   trapsCaught: number;
   totalTraps: number;
@@ -32,6 +35,8 @@ interface AuditorEvalMetrics {
   totalExplicit: number;
   retentionRate: number;
   avgLatencyMs: number;
+  p95LatencyMs: number;
+  avgInputTokens: number;
 }
 
 function loadDevVars(): void {
@@ -49,6 +54,13 @@ function loadDevVars(): void {
       process.env[key] = value;
     }
   }
+}
+
+function computeP95(nums: readonly number[]): number {
+  if (nums.length === 0) return 0;
+  const sorted = [...nums].sort((a, b) => a - b);
+  const idx = Math.min(sorted.length - 1, Math.ceil(sorted.length * 0.95) - 1);
+  return sorted[idx];
 }
 
 function toVerifiedItems(caseItem: StressCase): VerifiedItem[] {
@@ -73,19 +85,23 @@ function toVerifiedItems(caseItem: StressCase): VerifiedItem[] {
 
 function scoreAuditorRuns(
   cases: readonly StressCase[],
-  runs: Array<{ verdicts: AuditVerdictItem[]; latencyMs: number }>,
-  mode: "local_auditor" | "hybrid_auditor"
+  runs: Array<{ verdicts: AuditVerdictItem[]; latencyMs: number; inputTokens: number }>,
+  mode: "local_auditor" | "decision2_auditor"
 ): { metrics: AuditorEvalMetrics; misses: string[] } {
   let trapsCaught = 0;
   let totalTraps = 0;
   let explicitRetained = 0;
   let totalExplicit = 0;
   let totalLatency = 0;
+  let totalTokens = 0;
+  const latencies: number[] = [];
   const misses: string[] = [];
 
   cases.forEach((c, idx) => {
     const run = runs[idx];
     totalLatency += run.latencyMs;
+    totalTokens += run.inputTokens;
+    latencies.push(run.latencyMs);
     const verdictById = new Map(run.verdicts.map((v) => [v.itemId, v]));
 
     for (const ci of c.confirmedItems) {
@@ -124,6 +140,8 @@ function scoreAuditorRuns(
       retentionRate:
         totalExplicit === 0 ? 100 : (explicitRetained / totalExplicit) * 100,
       avgLatencyMs: cases.length === 0 ? 0 : totalLatency / cases.length,
+      p95LatencyMs: computeP95(latencies),
+      avgInputTokens: cases.length === 0 ? 0 : totalTokens / cases.length,
     },
     misses,
   };
@@ -139,7 +157,7 @@ async function main(): Promise<void> {
     const t0 = performance.now();
     const verdicts = runLocalAuditorPass(c.text, verified);
     const t1 = performance.now();
-    return { verdicts, latencyMs: t1 - t0 };
+    return { verdicts, latencyMs: t1 - t0, inputTokens: 0 };
   });
 
   const localScored = scoreAuditorRuns(cases, localRuns, "local_auditor");
@@ -149,63 +167,67 @@ async function main(): Promise<void> {
 
   const apiKey = process.env.GEMINI_API_KEY?.trim();
   if (apiKey && apiKey !== "your_key_here") {
-    const hybridRuns: Array<{ verdicts: AuditVerdictItem[]; latencyMs: number }> = [];
-    let hybridFailures = 0;
+    const d2Runs: Array<{
+      verdicts: AuditVerdictItem[];
+      latencyMs: number;
+      inputTokens: number;
+    }> = [];
+    let d2Failures = 0;
 
     for (const c of cases) {
       const verified = toVerifiedItems(c);
-      const t0 = performance.now();
-      let verdicts: AuditVerdictItem[] | null = null;
-      for (let attempt = 0; attempt < 3; attempt += 1) {
-        try {
-          verdicts = await auditConfirmedItemsWithGemini(
-            c.text,
-            c.confirmedItems.map((ci) => ({
-              id: ci.id,
-              fieldId: ci.fieldId,
-              value: ci.value,
-              evidenceSpan: ci.evidenceSpan,
-              contextClause: ci.contextClause,
-            })),
-            apiKey
-          );
-          break;
-        } catch (err) {
-          const msg = err instanceof Error ? err.message : String(err);
-          if (attempt < 2 && /503|429|high demand|rate limit/i.test(msg)) {
-            await new Promise((r) => setTimeout(r, 1500 * (attempt + 1)));
-            continue;
-          }
-          console.error(`[WARN] Hybrid auditor ${c.id} failed: ${msg}`);
-          break;
-        }
+      try {
+        const res = await auditConfirmedItemsWithDecision2(
+          c.text,
+          c.confirmedItems.map((ci) => ({
+            id: ci.id,
+            fieldId: ci.fieldId,
+            value: ci.value,
+            evidenceSpan: ci.evidenceSpan,
+            contextClause: ci.contextClause,
+          })),
+          apiKey,
+          { timeoutMs: DEFAULT_INTERACTIVE_TIMEOUT_MS, maxAttempts: 1 }
+        );
+        d2Runs.push({
+          verdicts: res.verdicts,
+          latencyMs: res.latencyMs,
+          inputTokens: res.totalInputTokens,
+        });
+      } catch (err) {
+        d2Failures += 1;
+        const msg = err instanceof Error ? err.message : String(err);
+        console.error(`[WARN] Decision-2 auditor ${c.id} failed over locally: ${msg}`);
+        const t0 = performance.now();
+        const verdicts = runLocalAuditorPass(c.text, verified);
+        d2Runs.push({
+          verdicts,
+          latencyMs: performance.now() - t0,
+          inputTokens: 0,
+        });
       }
-      if (!verdicts) {
-        hybridFailures += 1;
-        verdicts = runLocalAuditorPass(c.text, verified);
-      }
-      const t1 = performance.now();
-      hybridRuns.push({ verdicts, latencyMs: t1 - t0 });
     }
 
-    if (hybridFailures > 0) {
+    if (d2Failures > 0) {
       console.log(
-        `[WARN] ${hybridFailures} of ${cases.length} hybrid auditor calls fell back locally.`
+        `[WARN] ${d2Failures} of ${cases.length} Decision-2 auditor calls fell back locally.`
       );
     }
-    reports.push(scoreAuditorRuns(cases, hybridRuns, "hybrid_auditor"));
+    reports.push(scoreAuditorRuns(cases, d2Runs, "decision2_auditor"));
   } else {
     console.log(
-      "[INFO] GEMINI_API_KEY not set in .dev.vars; skipping live hybrid auditor eval."
+      "[INFO] GEMINI_API_KEY not set in .dev.vars; skipping live Decision-2 auditor eval."
     );
   }
 
-  console.log("\n| Mode | Cases | Implicit-Assumption Catch | Explicit-Spec Retention | Avg Latency (ms) |");
-  console.log("| :--- | :---: | :---: | :---: | :---: |");
+  console.log(
+    "\n| Mode | Cases | Implicit-Assumption Catch | Explicit-Spec Retention | Avg Latency (ms) | P95 Latency (ms) | Avg Input Tokens |"
+  );
+  console.log("| :--- | :---: | :---: | :---: | :---: | :---: | :---: |");
   for (const r of reports) {
     const m = r.metrics;
     console.log(
-      `| ${m.mode} | ${m.casesRun} | ${m.catchRate.toFixed(1)}% (${m.trapsCaught}/${m.totalTraps}) | ${m.retentionRate.toFixed(1)}% (${m.explicitRetained}/${m.totalExplicit}) | ${m.avgLatencyMs.toFixed(2)} |`
+      `| ${m.mode} | ${m.casesRun} | ${m.catchRate.toFixed(1)}% (${m.trapsCaught}/${m.totalTraps}) | ${m.retentionRate.toFixed(1)}% (${m.explicitRetained}/${m.totalExplicit}) | ${m.avgLatencyMs.toFixed(2)} | ${m.p95LatencyMs.toFixed(2)} | ${m.avgInputTokens.toFixed(1)} |`
     );
   }
   console.log("");

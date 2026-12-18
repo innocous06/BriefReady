@@ -55,6 +55,7 @@ describe("Local & Hybrid Auditor Pass", () => {
     vi.clearAllMocks();
     resetRateLimiter();
     process.env.GEMINI_API_KEY = "test-key-auditor";
+    process.env.AUDITOR_BACKEND = "flash-lite";
   });
 
   it("runLocalAuditorPass downgrades bare implicit-scope capabilities and keeps concrete controls untouched", () => {
@@ -301,5 +302,41 @@ describe("Local & Hybrid Auditor Pass", () => {
       forceFallback: true,
     });
     expect(skipped.status).toBe("skipped");
+  });
+
+  it("runLocalAuditorPass catches E07 hidden-scope traps while keeping bounded Intercom/HIPAA embeds", () => {
+    const text =
+      "Core features: real-time live chat, AI chatbot trained on our docs, multi-tenant client portal, HIPAA-compliant intake forms, Intercom widget embed, HIPAA Jotform HIPAA embed.";
+    const verdicts = runLocalAuditorPass(text, [
+      makeItem({ id: "t1", fieldId: "core_features", value: "real-time live chat" }),
+      makeItem({
+        id: "t2",
+        fieldId: "core_features",
+        value: "AI chatbot trained on our docs",
+      }),
+      makeItem({
+        id: "t3",
+        fieldId: "core_features",
+        value: "multi-tenant client portal",
+      }),
+      makeItem({
+        id: "t4",
+        fieldId: "technical_constraints",
+        value: "HIPAA-compliant intake forms",
+      }),
+      makeItem({
+        id: "c1",
+        fieldId: "core_features",
+        value: "live chat via Intercom widget embed",
+        contextClause: "live chat via Intercom widget embed.",
+      }),
+    ]);
+
+    const byId = new Map(verdicts.map((v) => [v.itemId, v]));
+    expect(byId.get("t1")?.verdict).toBe("downgrade");
+    expect(byId.get("t2")?.verdict).toBe("downgrade");
+    expect(byId.get("t3")?.verdict).toBe("downgrade");
+    expect(byId.get("t4")?.verdict).toBe("downgrade");
+    expect(byId.get("c1")?.verdict).toBe("keep");
   });
 });
