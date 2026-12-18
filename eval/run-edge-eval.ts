@@ -31,11 +31,18 @@ import {
   buildReplyPriorContext,
   computeReplyMergePreview,
 } from "../lib/engine/replyMerge";
-import { deriveFieldStatus } from "../lib/engine/guards";
 import {
   normalizeUnicodeText,
   splitsSurrogate,
 } from "../lib/engine/verifier";
+import {
+  applySimulatedEdits,
+  computeAvg,
+  computeP95,
+  loadDevVars,
+  sleep,
+  type SimulatedEdit,
+} from "./evalUtils";
 
 interface BucketACase {
   id: string;
@@ -87,12 +94,6 @@ interface BucketCCase {
   expectFieldStatus?: Partial<Record<FieldId, string>>;
 }
 
-interface SimulatedEdit {
-  fieldId: FieldId;
-  value?: string;
-  editType: "userEdited";
-}
-
 interface BucketDMergeCase {
   id: string;
   label: string;
@@ -129,42 +130,9 @@ interface EdgeSuite {
   bucketD_mergeAndChaos: Array<BucketDMergeCase | BucketDChaosCase>;
 }
 
-function loadDevVars(): void {
-  const devVarsPath = path.resolve(process.cwd(), ".dev.vars");
-  if (!fs.existsSync(devVarsPath)) return;
-  const content = fs.readFileSync(devVarsPath, "utf8");
-  for (const rawLine of content.split(/\r?\n/)) {
-    const line = rawLine.trim();
-    if (!line || line.startsWith("#")) continue;
-    const eqIdx = line.indexOf("=");
-    if (eqIdx === -1) continue;
-    const key = line.slice(0, eqIdx).trim();
-    const value = line.slice(eqIdx + 1).trim().replace(/^["']|["']$/g, "");
-    if (key && !(key in process.env)) {
-      process.env[key] = value;
-    }
-  }
-}
-
 function loadJsonFile<T>(relPath: string): T {
   const fullPath = path.resolve(process.cwd(), relPath);
   return JSON.parse(fs.readFileSync(fullPath, "utf8")) as T;
-}
-
-function computeAvg(nums: readonly number[]): number {
-  if (nums.length === 0) return 0;
-  return nums.reduce((a, b) => a + b, 0) / nums.length;
-}
-
-function computeP95(nums: readonly number[]): number {
-  if (nums.length === 0) return 0;
-  const sorted = [...nums].sort((a, b) => a - b);
-  const idx = Math.min(sorted.length - 1, Math.ceil(sorted.length * 0.95) - 1);
-  return sorted[idx];
-}
-
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 function toVerifiedItems(
@@ -338,8 +306,8 @@ function evaluateThreadCase(
 
   if (c.expectOverflowTriggered) {
     checksTotal += 1;
-    if (omittedOverflowCount > 0 || analysis.originalText.length > 5000) checksPassed += 1;
-    else issues.push(`${prefix} ${c.id}: expected overflow distillation`);
+    if (omittedOverflowCount > 0) checksPassed += 1;
+    else issues.push(`${prefix} ${c.id}: expected overflow distillation (omittedOverflowCount=${omittedOverflowCount})`);
   }
 
   if (c.expectMaxDistilledChars !== undefined) {
@@ -482,60 +450,6 @@ function evaluateThreadCase(
   }
 
   return { checksPassed, checksTotal, falseConfirms, offsetMatched, offsetTotal };
-}
-
-function applySimulatedEdits(
-  analysis: BriefAnalysis,
-  edits: readonly SimulatedEdit[] | undefined
-): BriefAnalysis {
-  if (!edits || edits.length === 0) return analysis;
-  const nextFields = { ...analysis.fields };
-  for (const edit of edits) {
-    const field = nextFields[edit.fieldId];
-    let updatedItems = [...field.items];
-    if (edit.editType === "userEdited" && edit.value) {
-      if (updatedItems.length > 0) {
-        const first = updatedItems[0];
-        updatedItems[0] = {
-          ...first,
-          value: edit.value,
-          status: "confirmed",
-          polarity: "include",
-          isOutOfScope: false,
-          flags: first.flags.filter(
-            (f) => f !== "fallback_mode" && !f.startsWith("vague_term:")
-          ),
-          userEdited: true,
-          originalValue: first.originalValue ?? first.value,
-        };
-      } else {
-        updatedItems = [
-          {
-            id: `manual_${edit.fieldId}`,
-            fieldId: edit.fieldId,
-            value: edit.value,
-            polarity: "include",
-            status: "confirmed",
-            evidenceSpan: "",
-            maskedStart: 0,
-            maskedEnd: 0,
-            origStart: 0,
-            origEnd: 0,
-            contextClause: "Manual user edit",
-            flags: ["manual_user_entry"],
-            userEdited: true,
-            isOutOfScope: false,
-          },
-        ];
-      }
-    }
-    nextFields[edit.fieldId] = {
-      fieldId: edit.fieldId,
-      status: deriveFieldStatus(updatedItems),
-      items: updatedItems,
-    };
-  }
-  return { ...analysis, fields: nextFields };
 }
 
 function evaluateMergeCase(
@@ -780,6 +694,7 @@ async function runLocalOnly(edge: EdgeSuite): Promise<void> {
       if (spec.expectedVerdict === "downgrade") {
         bTrapsTotal += 1;
         if (v?.verdict === "downgrade") bTraps += 1;
+        else issues.push(`[local/BucketB] ${c.id}/${spec.id} (${spec.value}): missed trap`);
       } else {
         bControlsTotal += 1;
         if (v?.verdict === "keep") bControls += 1;
@@ -1101,7 +1016,12 @@ async function runLivePathA(edge: EdgeSuite): Promise<void> {
     for (const m of issues) console.log(`  - ${m}`);
     process.exitCode = 1;
   } else {
-    console.log("\n[PASS] Path A passed all E01-E20 edge checks with 0 misses and 0 failovers.");
+    const totalFailovers = counters.extractFailovers + counters.d2Failovers;
+    const failoverNote =
+      totalFailovers === 0
+        ? "0 failovers"
+        : `${totalFailovers} failover(s) (extract=${counters.extractFailovers}, d2=${counters.d2Failovers})`;
+    console.log(`\n[PASS] Path A passed all E01-E20 edge checks with 0 misses and ${failoverNote}.`);
   }
 }
 

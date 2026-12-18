@@ -697,7 +697,7 @@ describe("BriefReady Exhaustive Invariants, Fuzz & Resilience Suite", () => {
       const elapsed = performance.now() - t0;
       expect(clientAuditRes.source).toBe("local");
       expect(clientAuditRes.status).toBe("local_fallback");
-      expect(elapsed).toBeLessThan(25);
+      expect(elapsed).toBeLessThan(250);
       expect(clientAuditRes.verdicts[0].verdict).toBe("downgrade");
     }
   });

@@ -9,19 +9,17 @@ import {
 import { runRuleOnlyFallback } from "../lib/engine/fallback";
 import { buildHybridAnalysis, prepareRequestForAI } from "../lib/engine/pipeline";
 import { extractBriefWithGemini } from "../lib/ai/gemini";
-import { deriveFieldStatus } from "../lib/engine/guards";
 import {
   buildReplyPriorContext,
   computeReplyMergePreview,
 } from "../lib/engine/replyMerge";
 import { normalizeUnicodeText, splitsSurrogate } from "../lib/engine/verifier";
-
-interface SimulatedEdit {
-  fieldId: FieldId;
-  value?: string;
-  valueMatch?: string;
-  editType: "userEdited" | "auditorOverriddenByUser";
-}
+import {
+  applySimulatedEdits,
+  loadDevVars,
+  sleep,
+  type SimulatedEdit,
+} from "./evalUtils";
 
 interface MergeStressCase {
   id: string;
@@ -63,104 +61,6 @@ interface MergeEvalMetrics {
   avgLatencyMs: number;
 }
 
-function loadDevVars(): void {
-  const devVarsPath = path.resolve(process.cwd(), ".dev.vars");
-  if (!fs.existsSync(devVarsPath)) return;
-  const content = fs.readFileSync(devVarsPath, "utf8");
-  for (const rawLine of content.split(/\r?\n/)) {
-    const line = rawLine.trim();
-    if (!line || line.startsWith("#")) continue;
-    const eqIdx = line.indexOf("=");
-    if (eqIdx === -1) continue;
-    const key = line.slice(0, eqIdx).trim();
-    const value = line.slice(eqIdx + 1).trim().replace(/^["']|["']$/g, "");
-    if (key && !(key in process.env)) {
-      process.env[key] = value;
-    }
-  }
-}
-
-function applySimulatedEdits(
-  analysis: BriefAnalysis,
-  edits: readonly SimulatedEdit[] | undefined
-): BriefAnalysis {
-  if (!edits || edits.length === 0) return analysis;
-  const nextFields = { ...analysis.fields };
-
-  for (const edit of edits) {
-    const field = nextFields[edit.fieldId];
-    let updatedItems = [...field.items];
-
-    if (edit.editType === "userEdited" && edit.value) {
-      if (updatedItems.length > 0) {
-        const first = updatedItems[0];
-        updatedItems[0] = {
-          ...first,
-          value: edit.value,
-          status: "confirmed",
-          polarity: "include",
-          isOutOfScope: false,
-          flags: first.flags.filter((f) => f !== "fallback_mode" && !f.startsWith("vague_term:")),
-          userEdited: true,
-          originalValue: first.originalValue ?? first.value,
-        };
-      } else {
-        updatedItems = [
-          {
-            id: `manual_${edit.fieldId}`,
-            fieldId: edit.fieldId,
-            value: edit.value,
-            polarity: "include",
-            status: "confirmed",
-            evidenceSpan: "",
-            maskedStart: 0,
-            maskedEnd: 0,
-            origStart: 0,
-            origEnd: 0,
-            contextClause: "Manual user edit",
-            flags: ["manual_user_entry"],
-            userEdited: true,
-            isOutOfScope: false,
-          },
-        ];
-      }
-    } else if (edit.editType === "auditorOverriddenByUser") {
-      const needle = (edit.valueMatch ?? "").toLowerCase();
-      let matched = false;
-      updatedItems = updatedItems.map((item) => {
-        if (
-          !matched &&
-          (!needle ||
-            item.value.toLowerCase().includes(needle) ||
-            item.evidenceSpan.toLowerCase().includes(needle))
-        ) {
-          matched = true;
-          return {
-            ...item,
-            status: "confirmed",
-            polarity: "include",
-            isOutOfScope: false,
-            userEdited: true,
-            auditorOverriddenByUser: true,
-          };
-        }
-        return item;
-      });
-    }
-
-    nextFields[edit.fieldId] = {
-      fieldId: edit.fieldId,
-      status: deriveFieldStatus(updatedItems),
-      items: updatedItems,
-    };
-  }
-
-  return {
-    ...analysis,
-    fields: nextFields,
-  };
-}
-
 async function analyzeWithHybridOrFallback(
   text: string,
   priorContext: string | undefined,
@@ -189,7 +89,7 @@ async function analyzeWithHybridOrFallback(
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       if (attempt < 2 && /503|429|high demand|rate limit/i.test(msg)) {
-        await new Promise((r) => setTimeout(r, 2000 * (attempt + 1)));
+        await sleep(2000 * (attempt + 1));
         continue;
       }
       return { analysis: runRuleOnlyFallback(text), failedUpstream: true };
@@ -597,6 +497,16 @@ async function main(): Promise<void> {
         console.log(`  - ${issue}`);
       }
     }
+  }
+  const hasMergeGateFailure = reports.some(
+    ({ metrics: m }) =>
+      m.falseConfirmations > 0 ||
+      m.locksRetained < m.locksExpected ||
+      m.retirementPassed < m.retirementTotal ||
+      m.offsetMatched < m.offsetTotal
+  );
+  if (hasMergeGateFailure) {
+    process.exitCode = 1;
   }
 }
 

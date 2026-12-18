@@ -33,4 +33,28 @@ describe("gapChips detection", () => {
       "responsive_qa",
     ]);
   });
+
+  it("ignores superseded items when deciding whether a gap chip is already covered", () => {
+    const r11 = SAMPLE_REQUESTS.find((s) => s.id === "R11")!;
+    const analysis = runRuleOnlyFallback(r11.text);
+    analysis.fields.core_features.items.push({
+      id: "sup_ga4",
+      fieldId: "core_features",
+      value: "GA4 analytics tracking",
+      polarity: "include",
+      status: "confirmed",
+      evidenceSpan: "GA4 analytics tracking",
+      maskedStart: 0,
+      maskedEnd: 0,
+      origStart: 0,
+      origEnd: 0,
+      contextClause: "GA4 analytics tracking",
+      flags: [],
+      isSuperseded: true,
+      supersededByMessageId: "T2",
+    });
+
+    const chips = detectGapChips(analysis.originalText, analysis.fields);
+    expect(chips.map((c) => c.id)).toContain("analytics");
+  });
 });

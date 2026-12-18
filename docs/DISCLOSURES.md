@@ -12,7 +12,7 @@ Team: AXILLA
 | NLP & Date Parsing | `chrono-node` (`^2.10.3`), `compromise` (`^14.21.0`) | Deterministic date offset hints and browser-side fallback noun/money extraction |
 | AI SDK | `@google/genai` (`^3.9.0`) | Interactions and Decisions API client for structured extraction and Pass-2 audit verdicts |
 | Cloudflare Adapter | `@opennextjs/cloudflare` (`^1.20.20`), `wrangler` (`^4.173.0`) | Cloudflare Workers build and deployment |
-| Testing, Lint & Eval CLI | `vitest` (`^5.1.2`), `tsx` (`^4.23.15`), `@types/node` (`^24.19.5`), `@types/react` (`^19`), `@types/react-dom` (`^19`), `eslint` (`^10`), `eslint-config-next` (`16.4.6`) | Unit test suite (`116` tests across `19` files), linting, TypeScript checks, and core/auditor/edge/thread/merge evaluation runners |
+| Testing, Lint & Eval CLI | `vitest` (`^5.1.2`), `tsx` (`^4.23.15`), `@types/node` (`^24.19.5`), `@types/react` (`^19`), `@types/react-dom` (`^19`), `eslint` (`^10`), `eslint-config-next` (`16.4.6`) | Unit test suite (`117` tests across `19` files), linting, TypeScript checks, and core/auditor/edge/thread/merge evaluation runners |
 
 ## 2. AI Model & API Usage
 
@@ -24,7 +24,7 @@ Team: AXILLA
 
 ## 3. AI Coding, Design & Architecture Assistants
 
-- **Antigravity:** Used during Round 2 and Round 3 development for TypeScript module engineering, engine hardening, UI wiring (`/` landing, `/workspace` scope redliner, Thread Engine bar, `MergeReplyDrawer`), and unit/eval test authoring, with all code reviewed and verified by the team against the `116`-test Vitest suite (`19` files) and all five evaluation benchmarks (`eval`, `eval:auditor`, `eval:edge`, `eval:threads`, `eval:merge`).
+- **Antigravity:** Used during Round 2 and Round 3 development for TypeScript module engineering, engine hardening, UI wiring (`/` landing, `/workspace` scope redliner, Thread Engine bar, `MergeReplyDrawer`), and unit/eval test authoring, with all code reviewed and verified by the team against the `117`-test Vitest suite (`19` files) and all five evaluation benchmarks (`eval`, `eval:auditor`, `eval:edge`, `eval:threads`, `eval:merge`).
 - **Claude:** Used during Round 1 and Round 2 for document drafting and documentation polishing.
 - **Gemini:** Used during Round 1 planning and architecture review.
 - **Stitch:** Used for generating UI template concepts and layout references.

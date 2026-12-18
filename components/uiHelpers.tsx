@@ -170,6 +170,15 @@ export function triggerJsonDownload(filename: string, content: string): void {
 
 export function useCopyFeedback() {
   const [copiedKey, setCopiedKey] = React.useState<string | null>(null);
+  const timerRef = React.useRef<number | null>(null);
+
+  React.useEffect(() => {
+    return () => {
+      if (timerRef.current !== null) {
+        window.clearTimeout(timerRef.current);
+      }
+    };
+  }, []);
 
   const copy = React.useCallback(
     async (
@@ -180,9 +189,13 @@ export function useCopyFeedback() {
     ) => {
       const ok = await copyTextWithFallback(text, fallbackTitle);
       if (ok) {
+        if (timerRef.current !== null) {
+          window.clearTimeout(timerRef.current);
+        }
         setCopiedKey(key);
         toast.success(successMsg);
-        window.setTimeout(() => {
+        timerRef.current = window.setTimeout(() => {
+          timerRef.current = null;
           setCopiedKey((current) => (current === key ? null : current));
         }, 1800);
       }

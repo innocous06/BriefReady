@@ -16,6 +16,7 @@ import {
   MAX_DISTILLED_CHARS,
 } from "../lib/engine/threadDistiller";
 import { normalizeUnicodeText } from "../lib/engine/verifier";
+import { loadDevVars, sleep } from "./evalUtils";
 
 interface OverrideCheck {
   fieldId: FieldId;
@@ -65,23 +66,6 @@ interface ThreadEvalMetrics {
   singleSpeakerFalseThreads: number;
   singleSpeakerChecked: number;
   avgLatencyMs: number;
-}
-
-function loadDevVars(): void {
-  const devVarsPath = path.resolve(process.cwd(), ".dev.vars");
-  if (!fs.existsSync(devVarsPath)) return;
-  const content = fs.readFileSync(devVarsPath, "utf8");
-  for (const rawLine of content.split(/\r?\n/)) {
-    const line = rawLine.trim();
-    if (!line || line.startsWith("#")) continue;
-    const eqIdx = line.indexOf("=");
-    if (eqIdx === -1) continue;
-    const key = line.slice(0, eqIdx).trim();
-    const value = line.slice(eqIdx + 1).trim().replace(/^["']|["']$/g, "");
-    if (key && !(key in process.env)) {
-      process.env[key] = value;
-    }
-  }
 }
 
 function scoreThreadEval(
@@ -453,7 +437,7 @@ async function main(): Promise<void> {
         } catch (err) {
           const msg = err instanceof Error ? err.message : String(err);
           if (attempt < 2 && /503|429|high demand|rate limit/i.test(msg)) {
-            await new Promise((r) => setTimeout(r, 2000 * (attempt + 1)));
+            await sleep(2000 * (attempt + 1));
             continue;
           }
           console.error(`[WARN] Hybrid thread case ${c.id} failed: ${msg}`);
@@ -503,6 +487,17 @@ async function main(): Promise<void> {
         console.log(`  - ${issue}`);
       }
     }
+  }
+  const hasThreadGateFailure = reports.some(
+    ({ metrics: m }) =>
+      m.freelancerFalseConfirmations > 0 ||
+      m.singleSpeakerFalseThreads > 0 ||
+      m.rawOffsetMatched < m.rawOffsetTotal ||
+      m.overridePassed < m.overrideTotal ||
+      (m.mode === "fallback_threads" && m.guardChecksPassed < m.guardChecksTotal)
+  );
+  if (hasThreadGateFailure) {
+    process.exitCode = 1;
   }
 }
 

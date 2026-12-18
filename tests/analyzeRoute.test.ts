@@ -294,6 +294,14 @@ describe("POST /api/analyze", () => {
       })
     );
     expect(bad.status).toBe(400);
+    const badJson = (await bad.json()) as {
+      error: string;
+      details?: string;
+      fallbackRecommended: boolean;
+    };
+    expect(badJson.error).toBe("invalid_request");
+    expect(badJson.details).toMatch(/custom Gemini API key/i);
+    expect(badJson.fallbackRecommended).toBe(false);
   });
 
   it("returns HTTP 401 with error 'invalid_api_key' and fallbackRecommended: true when Gemini rejects the key", async () => {

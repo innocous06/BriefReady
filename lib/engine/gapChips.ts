@@ -67,7 +67,7 @@ export function detectGapChips(
     const audit = fields[fieldId];
     if (!audit || audit.status === "na") continue;
     for (const item of audit.items) {
-      if (item.status === "na") continue;
+      if (item.status === "na" || item.isSuperseded) continue;
       if (item.value) corpusParts.push(item.value);
       if (item.evidenceSpan) corpusParts.push(item.evidenceSpan);
     }

@@ -7,6 +7,7 @@ import {
   DEFAULT_INTERACTIVE_TIMEOUT_MS,
 } from "../lib/ai/decision2";
 import type { AuditVerdictItem, FieldId, VerifiedItem } from "../lib/types/brief";
+import { computeP95, loadDevVars } from "./evalUtils";
 
 interface StressCaseItem {
   id: string;
@@ -37,30 +38,6 @@ interface AuditorEvalMetrics {
   avgLatencyMs: number;
   p95LatencyMs: number;
   avgInputTokens: number;
-}
-
-function loadDevVars(): void {
-  const devVarsPath = path.resolve(process.cwd(), ".dev.vars");
-  if (!fs.existsSync(devVarsPath)) return;
-  const content = fs.readFileSync(devVarsPath, "utf8");
-  for (const rawLine of content.split(/\r?\n/)) {
-    const line = rawLine.trim();
-    if (!line || line.startsWith("#")) continue;
-    const eqIdx = line.indexOf("=");
-    if (eqIdx === -1) continue;
-    const key = line.slice(0, eqIdx).trim();
-    const value = line.slice(eqIdx + 1).trim().replace(/^["']|["']$/g, "");
-    if (key && !(key in process.env)) {
-      process.env[key] = value;
-    }
-  }
-}
-
-function computeP95(nums: readonly number[]): number {
-  if (nums.length === 0) return 0;
-  const sorted = [...nums].sort((a, b) => a - b);
-  const idx = Math.min(sorted.length - 1, Math.ceil(sorted.length * 0.95) - 1);
-  return sorted[idx];
 }
 
 function toVerifiedItems(caseItem: StressCase): VerifiedItem[] {
@@ -237,6 +214,9 @@ async function main(): Promise<void> {
     } else {
       for (const line of r.misses) console.log(line);
     }
+  }
+  if (reports.some((r) => r.misses.length > 0)) {
+    process.exitCode = 1;
   }
 }
 

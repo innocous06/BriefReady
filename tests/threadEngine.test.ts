@@ -169,9 +169,12 @@ describe("Big-Chat Distiller & Exact Raw Offset Mapping", () => {
     const fetchMock = vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
       const body = JSON.parse(String(init?.body ?? "{}")) as {
         maskedText: string;
+        maskedPriorContext?: string;
       };
       expect(body.maskedText.length).toBeLessThanOrEqual(5000);
       expect(body.maskedText).not.toContain("priya@roastcraft.in");
+      expect(body.maskedPriorContext).toBe("Secondary contact [EMAIL_1].");
+      expect(body.maskedPriorContext).not.toContain("priya@roastcraft.in");
       return new Response(
         JSON.stringify({
           items: [
@@ -196,6 +199,7 @@ describe("Big-Chat Distiller & Exact Raw Offset Mapping", () => {
     });
 
     const result = await analyzeRequest(longThread, {
+      priorContext: "Secondary contact priya@roastcraft.in.",
       fetchFn: fetchMock as unknown as typeof fetch,
     });
     expect(fetchMock).toHaveBeenCalledTimes(1);

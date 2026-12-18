@@ -5,6 +5,7 @@ import { FIELD_IDS, type BriefAnalysis, type FieldId, type ItemStatus } from "..
 import { runRuleOnlyFallback } from "../lib/engine/fallback";
 import { buildHybridAnalysis, prepareRequestForAI } from "../lib/engine/pipeline";
 import { extractBriefWithGemini } from "../lib/ai/gemini";
+import { loadDevVars, sleep } from "./evalUtils";
 
 interface EvalTrap {
   type: "negation" | "third_party" | "vague_term" | "prompt_injection" | "contradiction";
@@ -33,23 +34,6 @@ interface EvalMetrics {
   trapsBlocked: number;
   totalTraps: number;
   avgLatencyMs: number;
-}
-
-function loadDevVars(): void {
-  const devVarsPath = path.resolve(process.cwd(), ".dev.vars");
-  if (!fs.existsSync(devVarsPath)) return;
-  const content = fs.readFileSync(devVarsPath, "utf8");
-  for (const rawLine of content.split(/\r?\n/)) {
-    const line = rawLine.trim();
-    if (!line || line.startsWith("#")) continue;
-    const eqIdx = line.indexOf("=");
-    if (eqIdx === -1) continue;
-    const key = line.slice(0, eqIdx).trim();
-    const value = line.slice(eqIdx + 1).trim().replace(/^["']|["']$/g, "");
-    if (key && !(key in process.env)) {
-      process.env[key] = value;
-    }
-  }
 }
 
 function scoreResults(
@@ -284,7 +268,7 @@ async function main(): Promise<void> {
         } catch (err) {
           const msg = err instanceof Error ? err.message : String(err);
           if (attempt < 2 && /503|429|high demand|rate limit/i.test(msg)) {
-            await new Promise((r) => setTimeout(r, 2000 * (attempt + 1)));
+            await sleep(2000 * (attempt + 1));
             continue;
           }
           console.error(`[WARN] Hybrid case ${c.id} failed: ${msg}`);
@@ -324,6 +308,9 @@ async function main(): Promise<void> {
   console.log("\n" + formatMetricsMarkdown(rows) + "\n");
   for (const report of failureReports) {
     printFailureDetails(report.mode, report.failures, verbose);
+  }
+  if (rows.some((r) => r.falseConfirmations > 0 || r.trapsBlocked < r.totalTraps)) {
+    process.exitCode = 1;
   }
 }
 
