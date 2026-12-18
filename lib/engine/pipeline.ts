@@ -6,14 +6,19 @@ import type {
   ScanHint,
 } from "@/lib/types/brief";
 import { mapMaskedSpanToOriginal, maskPII } from "@/lib/engine/masker";
-import { scanMaskedText } from "@/lib/engine/scanner";
+import {
+  ANCHORED_REVISIONS_REGEX,
+  scanMaskedText,
+} from "@/lib/engine/scanner";
 import {
   evaluateSafetyGuards,
   findDirectionalNegationMatches,
 } from "@/lib/engine/guards";
 import {
+  findHedgingConditionalMatches,
   findPromptInjectionMatches,
   findThirdPartyMatches,
+  findVagueMatchesInSpan,
 } from "@/lib/rules/lexicons";
 import {
   sliceContextClauseWithOffsets,
@@ -57,19 +62,17 @@ function normalizeExcludedKeywordLabel(matched: string): string {
   return lower;
 }
 
-/**
- * Deterministic safety net for Hybrid mode: synthesizes excluded capability clauses
- * when Gemini (especially under minimal thinking) omits an explicit negation clause
- * like "We don't need a blog yet" on maskedText.
- */
-export function synthesizeOmittedNegatedScopeItems(
+interface CoveredSpan {
+  start: number;
+  end: number;
+  fieldId: FieldId;
+}
+
+function collectCoveredSpans(
   maskedText: string,
   rawItems: readonly RawExtractionItem[]
-): RawExtractionItem[] {
-  const synthesized: RawExtractionItem[] = [];
-  const coveredSpans: Array<{ start: number; end: number; fieldId: FieldId }> =
-    [];
-
+): CoveredSpan[] {
+  const coveredSpans: CoveredSpan[] = [];
   const claimed: Array<{ start: number; end: number }> = [];
   for (const item of rawItems) {
     const match = verifyQuoteInMaskedText(
@@ -86,6 +89,23 @@ export function synthesizeOmittedNegatedScopeItems(
       });
     }
   }
+  return coveredSpans;
+}
+
+/**
+ * Deterministic safety net for Hybrid mode: synthesizes excluded capability clauses
+ * when Gemini (especially under minimal thinking) omits an explicit negation clause
+ * like "We don't need a blog yet" on maskedText.
+ */
+export function synthesizeOmittedNegatedScopeItems(
+  maskedText: string,
+  rawItems: readonly RawExtractionItem[],
+  precomputedSpans?: CoveredSpan[]
+): RawExtractionItem[] {
+  const synthesized: RawExtractionItem[] = [];
+  const coveredSpans = precomputedSpans
+    ? [...precomputedSpans]
+    : collectCoveredSpans(maskedText, rawItems);
 
   const clauseRegex = /[^.!?\n]+(?:[.!?]+)?/g;
   let clauseMatch: RegExpExecArray | null;
@@ -153,6 +173,66 @@ export function synthesizeOmittedNegatedScopeItems(
   return synthesized;
 }
 
+/**
+ * Reconciles strictly anchored quantitative hints (currently explicit revision counts
+ * such as "2 rounds of revisions") when Pass-1 Hybrid omits them under minimal thinking.
+ * Final turn attribution, non-client blocking, and safety checks still run in evaluateSafetyGuards().
+ */
+export function synthesizeOmittedAnchoredScalarHints(
+  maskedText: string,
+  scanHints: readonly ScanHint[],
+  rawItems: readonly RawExtractionItem[],
+  precomputedSpans?: CoveredSpan[]
+): RawExtractionItem[] {
+  const synthesized: RawExtractionItem[] = [];
+  const coveredSpans = precomputedSpans ?? collectCoveredSpans(maskedText, rawItems);
+
+  for (const hint of scanHints) {
+    if (hint.type !== "number" || hint.fieldId !== "revisions") continue;
+    const trimmedHint = hint.text.trim();
+    if (!ANCHORED_REVISIONS_REGEX.test(trimmedHint)) continue;
+    const countMatch = /^\d+/.exec(trimmedHint);
+    if (!countMatch || Number(countMatch[0]) <= 0) continue;
+
+    const { clause, clauseStart, clauseEnd, relStart, relEnd } =
+      sliceContextClauseWithOffsets(maskedText, hint.start, hint.end);
+    if (!clause.trim() || clause.trim().endsWith("?")) continue;
+
+    const alreadyCovered = coveredSpans.some(
+      (s) =>
+        s.fieldId === "revisions" &&
+        s.start < clauseEnd &&
+        clauseStart < s.end
+    );
+    if (alreadyCovered) continue;
+
+    if (
+      findPromptInjectionMatches(clause).length > 0 ||
+      findThirdPartyMatches(clause).length > 0 ||
+      findDirectionalNegationMatches(clause, relStart, relEnd).length > 0 ||
+      findHedgingConditionalMatches(clause).length > 0 ||
+      findVagueMatchesInSpan("revisions", hint.text).length > 0
+    ) {
+      continue;
+    }
+
+    synthesized.push({
+      fieldId: "revisions",
+      value: trimmedHint,
+      polarity: "include",
+      proposedStatus: "confirmed",
+      evidenceSpan: hint.text,
+    });
+    coveredSpans.push({
+      start: hint.start,
+      end: hint.end,
+      fieldId: "revisions",
+    });
+  }
+
+  return synthesized;
+}
+
 export function prepareRequestForAI(
   originalText: string,
   excludedHeaderRanges?: readonly { start: number; end: number }[]
@@ -202,12 +282,22 @@ export function buildHybridAnalysis(
     : undefined;
   const prep = prepared ?? prepareRequestForAI(textToPrepare, headerRanges);
 
+  const coveredSpans = collectCoveredSpans(prep.maskedText, rawItems);
   const omittedNegations = synthesizeOmittedNegatedScopeItems(
     prep.maskedText,
-    rawItems
+    rawItems,
+    coveredSpans
+  );
+  const omittedScalars = synthesizeOmittedAnchoredScalarHints(
+    prep.maskedText,
+    prep.scanHints,
+    rawItems,
+    coveredSpans
   );
   const augmentedItems =
-    omittedNegations.length > 0 ? [...rawItems, ...omittedNegations] : rawItems;
+    omittedNegations.length > 0 || omittedScalars.length > 0
+      ? [...rawItems, ...omittedNegations, ...omittedScalars]
+      : rawItems;
 
   const isThread = Boolean(threadInfo?.parsed.isThread);
   const fields = evaluateSafetyGuards(

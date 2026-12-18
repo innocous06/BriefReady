@@ -82,6 +82,9 @@ export type AuditorVerdictValue = z.infer<typeof AuditorVerdictValueSchema>;
 export const AuditorSourceSchema = z.enum(["hybrid", "local"]);
 export type AuditorSource = z.infer<typeof AuditorSourceSchema>;
 
+export const AuditorBackendSchema = z.enum(["decision2", "flash-lite", "local"]);
+export type AuditorBackend = z.infer<typeof AuditorBackendSchema>;
+
 export const MessageTurnSchema = z.object({
   id: z.string(),
   index: z.number().int().nonnegative(),
@@ -122,12 +125,14 @@ export const AuditVerdictItemSchema = z.object({
   reason: z.string(),
   assumptionTag: z.string().optional(),
   suggestedQuestion: z.string().optional(),
+  auditorConfidence: z.number().min(0).max(1).optional(),
 });
 export type AuditVerdictItem = z.infer<typeof AuditVerdictItemSchema>;
 
 export const AuditorSummarySchema = z.object({
   status: z.enum(["idle", "running", "done", "local_fallback", "skipped"]),
   source: AuditorSourceSchema.optional(),
+  backend: AuditorBackendSchema.optional(),
   checkedCount: z.number().int().nonnegative(),
   downgradedCount: z.number().int().nonnegative(),
   keptCount: z.number().int().nonnegative(),
@@ -214,6 +219,8 @@ export const VerifiedItemSchema = z.object({
   auditorVerdict: AuditorVerdictValueSchema.optional(),
   auditorReason: z.string().optional(),
   auditorSource: AuditorSourceSchema.optional(),
+  auditorConfidence: z.number().min(0).max(1).optional(),
+  auditorBackend: AuditorBackendSchema.optional(),
   auditorOverriddenByUser: z.boolean().optional(),
 });
 export type VerifiedItem = z.infer<typeof VerifiedItemSchema>;

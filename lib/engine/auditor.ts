@@ -119,6 +119,55 @@ const IMPLICIT_CAPABILITY_RULES: readonly ImplicitCapabilityRule[] = [
     suggestedQuestion:
       "Which exact items should be searchable (e.g., catalog products, blog posts, locations), and which specific filter attributes are required?",
   },
+  {
+    tag: "other_hidden_scope",
+    trigger: /\b(?:real[- ]?time\s+(?:live\s+)?chat|live\s+chat)\b/i,
+    isQualified: (ctx) =>
+      /\b(?:intercom|crisp|zendesk|tawk\.to|drift|freshchat|widget\s+embed|script\s+embed)\b/i.test(
+        ctx
+      ),
+    reason:
+      "Live chat requires real-time socket/presence infrastructure or a third-party widget embed with agent routing rules.",
+    suggestedQuestion:
+      "Will live chat embed a hosted widget (e.g., Intercom, Crisp) or require custom real-time messaging, history storage, and offline alerts?",
+  },
+  {
+    tag: "other_hidden_scope",
+    trigger:
+      /\b(?:ai\s+chatbot|rag\s+chatbot|ai\s+assistant|trained\s+on\s+(?:our\s+)?docs|llm\s+chatbot)\b/i,
+    isQualified: (ctx) =>
+      /\b(?:provider|model|token\s+cap|hallucination|fallback|knowledge\s+base\s+limit)\b/i.test(
+        ctx
+      ),
+    reason:
+      "Doc-trained AI chatbots involve ingestion chunking, vector retrieval, hallucination guardrails, model hosting costs, and prompt governance.",
+    suggestedQuestion:
+      "Which AI provider, document sources, update frequency, usage caps, and accuracy/fallback guardrails are required for the AI chatbot?",
+  },
+  {
+    tag: "other_hidden_scope",
+    trigger: /\bmulti[- ]?tenant(?:\s+(?:client\s+)?portal)?\b/i,
+    isQualified: (ctx) =>
+      /\b(?:isolation|rls|row[- ]?level|per[- ]?tenant|subdomain|sso)\b/i.test(
+        ctx
+      ),
+    reason:
+      "Multi-tenant portals require workspace provisioning, strict tenant data isolation, role hierarchies, and billing boundaries.",
+    suggestedQuestion:
+      "How should tenant accounts be provisioned, how is cross-tenant data isolated (row-level vs. separate schema), and what tenant admin roles are needed?",
+  },
+  {
+    tag: "other_hidden_scope",
+    trigger: /\b(?:hipaa|soc\s*2|pci[- ]?dss)\b/i,
+    isQualified: (ctx) =>
+      /\b(?:baa|signed\s+dpa|vendor\s+vault|form\s+embed|jotform\s+hipaa)\b/i.test(
+        ctx
+      ),
+    reason:
+      "Compliance mandates (HIPAA/SOC2/PCI) impose encryption, audit logging, access control, and BAA vendor constraints beyond standard web builds.",
+    suggestedQuestion:
+      "Which exact compliance controls (hosting BAA, encrypted form vendor embed, retention policy, audit logs) must be audited for sign-off?",
+  },
 ];
 
 export function isAuditableItem(item: VerifiedItem): boolean {

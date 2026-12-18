@@ -1,5 +1,6 @@
 import {
   FIELD_IDS,
+  type AuditorBackend,
   type AuditorSource,
   type AuditorSummary,
   type AuditVerdictItem,
@@ -126,6 +127,7 @@ export type WorkspaceAction =
       type: "APPLY_AUDITOR_VERDICTS";
       verdicts: readonly AuditVerdictItem[];
       source: AuditorSource;
+      backend?: AuditorBackend;
       status?: AuditorSummary["status"];
       durationMs?: number;
       notice?: string;
@@ -1057,6 +1059,8 @@ export function briefReducer(
               auditorVerdict: "downgrade" as const,
               auditorReason: verdict.reason,
               auditorSource: action.source,
+              auditorConfidence: verdict.auditorConfidence,
+              auditorBackend: action.backend,
               question: nextQuestion,
             };
           }
@@ -1067,6 +1071,8 @@ export function briefReducer(
             auditorVerdict: "keep" as const,
             auditorSource: action.source,
             auditorReason: verdict.reason || item.auditorReason,
+            auditorConfidence: verdict.auditorConfidence,
+            auditorBackend: action.backend,
           };
         });
 
@@ -1082,6 +1088,7 @@ export function briefReducer(
       const baseSummary: AuditorSummary = {
         status: action.status ?? "done",
         source: action.source,
+        backend: action.backend,
         checkedCount,
         downgradedCount,
         keptCount,

@@ -1,6 +1,7 @@
 import {
   AuditVerdictItemSchema,
   RawExtractionPayloadSchema,
+  type AuditorBackend,
   type AuditorSource,
   type AuditVerdictItem,
   type AuditorSummary,
@@ -231,6 +232,7 @@ export interface RunAuditorClientOptions {
 export interface RunAuditorClientResult {
   verdicts: AuditVerdictItem[];
   source: AuditorSource;
+  backend?: AuditorBackend;
   status: AuditorSummary["status"];
   durationMs: number;
   notice?: string;
@@ -252,10 +254,11 @@ export async function runAuditorPassClient(
   const maskedForAudit = options.maskedTextOverride ?? analysis.maskedText;
   const rawForAudit = options.sourceTextOverride ?? analysis.originalText;
 
-  if (auditable.length === 0) {
+    if (auditable.length === 0) {
     return {
       verdicts: [],
       source: options.forceFallback ? "local" : "hybrid",
+      backend: options.forceFallback ? "local" : undefined,
       status: "skipped",
       durationMs: Date.now() - startedAt,
     };
@@ -266,6 +269,7 @@ export async function runAuditorPassClient(
     return {
       verdicts,
       source: "local",
+      backend: "local",
       status: "done",
       durationMs: Date.now() - startedAt,
     };
@@ -317,10 +321,16 @@ export async function runAuditorPassClient(
       throw abortErr;
     }
 
-    let data: { verdicts?: unknown; error?: string; fallbackRecommended?: boolean } | null = null;
+    let data: {
+      verdicts?: unknown;
+      source?: unknown;
+      error?: string;
+      fallbackRecommended?: boolean;
+    } | null = null;
     try {
       data = (await response.json()) as {
         verdicts?: unknown;
+        source?: unknown;
         error?: string;
         fallbackRecommended?: boolean;
       } | null;
@@ -333,6 +343,7 @@ export async function runAuditorPassClient(
       return {
         verdicts: localVerdicts,
         source: "local",
+        backend: "local",
         status: "local_fallback",
         durationMs: Date.now() - startedAt,
         notice: data?.error ?? `Audit API returned HTTP ${response.status}`,
@@ -345,15 +356,20 @@ export async function runAuditorPassClient(
       return {
         verdicts: localVerdicts,
         source: "local",
+        backend: "local",
         status: "local_fallback",
         durationMs: Date.now() - startedAt,
         notice: "Invalid response schema from /api/audit",
       };
     }
 
+    const responseBackend: AuditorBackend =
+      data.source === "decision2" ? "decision2" : "flash-lite";
+
     return {
       verdicts: parsed.data.verdicts,
       source: "hybrid",
+      backend: responseBackend,
       status: "done",
       durationMs: Date.now() - startedAt,
     };
@@ -365,6 +381,7 @@ export async function runAuditorPassClient(
     return {
       verdicts: localVerdicts,
       source: "local",
+      backend: "local",
       status: "local_fallback",
       durationMs: Date.now() - startedAt,
       notice:

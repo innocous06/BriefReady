@@ -7,6 +7,11 @@ import {
   DEFAULT_AUDIT_TIMEOUT_MS,
   GeminiAnalysisError,
 } from "@/lib/ai/gemini";
+import {
+  auditConfirmedItemsWithDecision2,
+  Decision2ApiError,
+  DEFAULT_INTERACTIVE_TIMEOUT_MS,
+} from "@/lib/ai/decision2";
 import { checkRateLimit, getClientIp } from "@/lib/ai/rateLimit";
 
 const CUSTOM_KEY_PATTERN = /^\S{10,256}$/;
@@ -29,6 +34,28 @@ const AuditRequestSchema = z.object({
     .max(30, "items exceeds 30 confirmed entries"),
 });
 
+type AuditorBackend = "decision2" | "flash-lite";
+
+function resolveAuditorBackend(request: Request): AuditorBackend | "invalid" {
+  const headerBackend = request.headers
+    .get("x-auditor-backend")
+    ?.trim()
+    .toLowerCase();
+  if (headerBackend) {
+    if (headerBackend === "decision2" || headerBackend === "flash-lite") {
+      return headerBackend;
+    }
+    return "invalid";
+  }
+
+  const envBackend = process.env.AUDITOR_BACKEND?.trim().toLowerCase();
+  if (envBackend === "flash-lite" || envBackend === "decision2") {
+    return envBackend;
+  }
+
+  return "decision2";
+}
+
 export async function POST(request: Request) {
   const ip = getClientIp(request.headers);
   const rate = checkRateLimit(ip);
@@ -36,6 +63,18 @@ export async function POST(request: Request) {
     return NextResponse.json(
       { error: "rate_limited", fallbackRecommended: true },
       { status: 429 }
+    );
+  }
+
+  const backend = resolveAuditorBackend(request);
+  if (backend === "invalid") {
+    return NextResponse.json(
+      {
+        error: "invalid_request",
+        details: "Invalid x-auditor-backend header (use flash-lite or decision2)",
+        fallbackRecommended: false,
+      },
+      { status: 400 }
     );
   }
 
@@ -86,19 +125,50 @@ export async function POST(request: Request) {
   }
 
   if (parsed.data.items.length === 0) {
-    return NextResponse.json({ verdicts: [] }, { status: 200 });
+    return NextResponse.json(
+      { verdicts: [], source: backend === "decision2" ? "decision2" : "hybrid" },
+      { status: 200 }
+    );
   }
 
   try {
+    if (backend === "decision2") {
+      const result = await auditConfirmedItemsWithDecision2(
+        parsed.data.maskedText,
+        parsed.data.items,
+        rawCustomKey || undefined,
+        { timeoutMs: DEFAULT_INTERACTIVE_TIMEOUT_MS, maxAttempts: 1 }
+      );
+      const publicVerdicts = result.verdicts.map((v) => ({
+        itemId: v.itemId,
+        verdict: v.verdict,
+        reason: v.reason,
+        ...(v.assumptionTag ? { assumptionTag: v.assumptionTag } : {}),
+        ...(v.suggestedQuestion
+          ? { suggestedQuestion: v.suggestedQuestion }
+          : {}),
+        auditorConfidence: v.auditorConfidence,
+      }));
+      return NextResponse.json(
+        {
+          verdicts: publicVerdicts,
+          source: result.source,
+          latencyMs: Math.round(result.latencyMs),
+          totalInputTokens: result.totalInputTokens,
+        },
+        { status: 200 }
+      );
+    }
+
     const verdicts = await auditConfirmedItemsWithGemini(
       parsed.data.maskedText,
       parsed.data.items,
       rawCustomKey || undefined,
       DEFAULT_AUDIT_TIMEOUT_MS
     );
-    return NextResponse.json({ verdicts }, { status: 200 });
+    return NextResponse.json({ verdicts, source: "hybrid" }, { status: 200 });
   } catch (err) {
-    if (err instanceof GeminiAnalysisError) {
+    if (err instanceof Decision2ApiError || err instanceof GeminiAnalysisError) {
       return NextResponse.json(
         { error: err.code, fallbackRecommended: true },
         { status: err.statusCode }
